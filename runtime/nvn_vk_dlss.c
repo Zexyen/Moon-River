@@ -144,8 +144,10 @@ static int dlss_setup(void) {                      /* render thread, once */
     if (V.props.vendorID != 0x10de) { dlss_off("this is not an NVIDIA GPU", 0); return 0; }
 #ifdef _WIN32
     if (!dlss_find()) { dlss_off("no nvngx_dlss.dll beside moon-river-launcher.exe (Get DLSS in the launcher's Upscaling settings, or copy it there from a game that has DLSS, then start again)", 0); return 0; }
-#else
+#elif defined(__x86_64__)
     if (!dlss_find()) { dlss_off("no libnvidia-ngx-dlss.so.<version> beside moon-river-launcher (Get DLSS in the launcher's Upscaling settings, or copy it there from NVIDIA's DLSS SDK, then start again)", 0); return 0; }
+#else
+    if (!dlss_find()) { dlss_off("no libnvidia-ngx-dlss.so.<version> beside moon-river-launcher (copy it there from NVIDIA's DLSS SDK, then start again)", 0); return 0; }
 #endif
     if (!DL.ext || !D.has_push || !D.f12.bufferDeviceAddress) { dlss_off("the device lacks an extension NGX needs", 0); return 0; }
     DL.core = dlss_core();
@@ -256,7 +258,7 @@ static void dlss_shutdown(void) {                  /* fsr_shutdown: the GPU is i
 static void dlss_device_exts(const VkExtensionProperties *dext, uint32_t ndext) { (void)dext; (void)ndext; }
 static int dlss_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset) {
     static int said; (void)vc; (void)vd; (void)w; (void)h; (void)uw; (void)uh; (void)reset;
-    if (!said++) printf("nvn_vk_dlss: DLSS is off, FSR 3.1 takes its place: this build has DLSS on Windows only\n");
+    if (!said++) printf("nvn_vk_dlss: DLSS is off, FSR 3.1 takes its place: this build has DLSS on Windows and Linux only\n");
     return 0;
 }
 static void dlss_present(void) {}

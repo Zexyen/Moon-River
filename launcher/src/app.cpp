@@ -147,7 +147,7 @@ const std::vector<SettingDef>& setting_defs()
 			 {"fsr4", "FSR 4 Native AA"}, {"fsr4_quality", "FSR 4 Quality"}, {"fsr4_balanced", "FSR 4 Balanced"}, {"fsr4_performance", "FSR 4 Performance"}, {"fsr4_ultra_performance", "FSR 4 Ultra Performance"}}, 2},
 		{"sharpness", "Sharpness", "Sharpens the picture after the upscaler; needs Upscaling on.",
 			{{"0", "Off"}, {"20", "20 %"}, {"40", "40 %"}, {"60", "60 %"}, {"80", "80 %"}, {"100", "100 %"}}, 2},
-		{"frame_generation", "Frame generation", "A generated picture between frames; needs Upscaling on and the DLSS or FSR 4 files.", {{"off", "Off"}, {"on", "On"}}, 2},
+		{"frame_generation", "Frame generation", "Windows only: a generated picture between frames; needs Upscaling on and the DLSS or FSR 4 files.", {{"off", "Off"}, {"on", "On"}}, 2},
 		{"frame_generator", "Frame generation: type", "FSR (AMD's DLLs) or DLSS (NVIDIA's, RTX 40 or newer).", {{"fsr", "FSR"}, {"dlss", "DLSS"}}, 2},
 		{"frame_generation_hud", "Frame generation: HUD", "On keeps the HUD sharp on generated pictures.", {{"on", "On"}, {"off", "Off"}}, 2},
 		{"button_prompts", "Button prompts", "Auto follows the controller or keyboard you use.",
@@ -268,7 +268,7 @@ VendorFetch& vendor_fetch()
 bool has_dlss(const std::string& root)
 {
 #ifdef _WIN32
-	return file_exists(root + "/nvngx_dlss.dll") && file_exists(root + "/nvngx_dlssg.dll");    // (and frame generation's)
+	return file_exists(root + "/nvngx_dlss.dll");    // (frame generation's nvngx_dlssg.dll is optional: the game's log says when it is missing)
 #else
 	std::error_code ec;
 	for (const auto& e : std::filesystem::directory_iterator(root, ec))
@@ -1609,8 +1609,7 @@ void App::refresh_settings(int bumped)
 	const bool dlss = true;
 #endif
 #ifdef _WIN32
-	const bool fsr4 = file_exists(paths.repo + "/amd_fidelityfx_loader_vk.dll") && file_exists(paths.repo + "/amd_fidelityfx_upscaler_vk.dll") &&
-		file_exists(paths.repo + "/amd_fidelityfx_framegeneration_vk.dll");
+	const bool fsr4 = file_exists(paths.repo + "/amd_fidelityfx_loader_vk.dll") && file_exists(paths.repo + "/amd_fidelityfx_upscaler_vk.dll");
 	const char* ready = !dlss && !fsr4 ? "Not downloaded" : !fsr4 ? "DLSS is ready, FSR 4 not downloaded" : !dlss ? "FSR 4 is ready, DLSS not downloaded" : "DLSS and FSR 4 are ready";
 #else
 	const bool fsr4 = true;
@@ -1656,7 +1655,8 @@ void App::get_runtimes(const char* vendor)
 		VendorFetch& f = vendor_fetch();
 		std::lock_guard<std::mutex> l(f.m);
 		f.busy = false;
-		f.said = code ? (last.empty() ? "The download did not start" : last) : "";
+		// (exit 0 with "left as it is": the player's own copy of another set stays, and the row says why nothing came)
+		f.said = code ? (last.empty() ? "The download did not start" : last) : last.find("left as it is") != std::string::npos ? last : "";
 		f.gen++;
 	}).detach();
 	refresh_settings();
@@ -2282,6 +2282,7 @@ int prepare_main(int argc, char** argv)
 		output();                                // mrbuild's reason, after its FAILED line
 		return runner.exit_code ? runner.exit_code : 1;
 	}
+	const bool runtimes_failed = runner.runtimes_failed;   // (the textures run below clears it)
 	std::ofstream(paths.build + "/" BUILT_VERSION, std::ios::binary) << MR_VERSION;
 #ifndef __APPLE__                                // Apple's GPUs read the game's ASTC textures as they are
 	std::error_code ec;
@@ -2300,6 +2301,6 @@ int prepare_main(int argc, char** argv)
 			output();
 	}
 #endif
-	say(1, "Ready to play", true);
+	say(1, runtimes_failed ? "Ready to play, but the DLSS / FSR 4 files did not download (the game runs FSR 3.1). Prepare again to retry." : "Ready to play", true);
 	return 0;
 }
