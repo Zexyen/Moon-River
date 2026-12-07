@@ -84,7 +84,7 @@ uint32_t nnhid_menu_pad(void) { return g_pad; }
 int display_mouse_pixels(int *x, int *y) { *x = *y = -1; return 0; }
 SHORT GetAsyncKeyState(int vk) { (void)vk; return 0; }
 
-static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); static char b[16384]; size_t n = fread(b, 1, sizeof b - 1, f); fclose(f); b[n] = 0; return strdup(b); }
+static char *slurp(const char *path) { FILE *f = fopen(path, "rb"); fseek(f, 0, SEEK_END); long z = ftell(f); fseek(f, 0, SEEK_SET); char *b = malloc((size_t)z + 1); size_t n = fread(b, 1, (size_t)z, f); fclose(f); b[n] = 0; return b; }      /* whole: graphics.ini is past 16 KB */
 static void spit(const char *path, const char *s) { FILE *f = fopen(path, "wb"); fputs(s, f); fclose(f); }
 static void save_bmp(const char *path, const uint8_t *px, int w, int h) {
     FILE *f = fopen(path, "wb");
@@ -197,10 +197,11 @@ int main(int argc, char **argv) {
     /* upscaler, sharpness, frame_generation, frame_time_overlay, language, frame_rate */
     int ur = row_of("upscaler"), sr = row_of("sharpness"), fgr = row_of("frame_generation"), fgt = row_of("frame_generator"), fgh = row_of("frame_generation_hud");
     int po = row_of("frame_time_overlay"), lr = row_of("language"), fr = row_of("frame_rate");
-    assert(ur >= 0 && row_count(ur) == 16 && sr >= 0 && fgr >= 0 && fgt >= 0 && fgh >= 0 && po >= 0 && lr >= 0 && row_count(lr) == 15 && fr >= 0 && row_count(fr) == 8);
+    assert(ur >= 0 && row_count(ur) == 21 && sr >= 0 && fgr >= 0 && fgt >= 0 && fgh >= 0 && po >= 0 && lr >= 0 && row_count(lr) == 15 && fr >= 0 && row_count(fr) == 8);
     change(ur, 1, 0); assert(gfx_options()->upscaler == 1 && row_restart(ur));
     set_value(ur, 6); assert(gfx_options()->upscaler == 6);
     set_value(ur, 11); assert(gfx_options()->upscaler == 11);
+    set_value(ur, 20); assert(gfx_options()->upscaler == 20 && !strcmp(val_name(ur), "XeSS Ultra Performance"));      /* XeSS: the last of the 21 values */
     set_value(ur, 0); assert(gfx_options()->upscaler == 0);
     change(sr, 1, 0); assert(fabsf(gfx_options()->sharpness - 0.2f) < 1e-5f && !row_restart(sr));
     set_value(sr, 0); assert(gfx_options()->sharpness == 0.0f);

@@ -90,7 +90,7 @@ enum {
     A_PRESET, A_BIND,
     A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_MOUSE_SPIN, A_KB
 };
-#define ROW_VALUES 16
+#define ROW_VALUES 21
 typedef struct {
     const char *key, *label, *help, *env, *dflt;           /* dflt: the reader's value when the key is not in the file */
     int apply, optional;
@@ -116,12 +116,12 @@ static const Row k_rows[] = {
      {"360p", "540p", "720p", "900p", "1080p", "1440p", "1800p", "4K"}, 0},
     {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier. Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
      {"1", "2", "4"}, {"1\xC3\x97 (Native)", "2\xC3\x97 (High)", "4\xC3\x97 (Ultra)"}, 0},
-    {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS or FSR 4. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 720p; the scene is never drawn below 720p). DLAA and DLSS (Windows and Linux) and FSR 4 (Windows) need their vendor's files beside moon-river-launcher (Get DLSS and Get FSR 4 in the launcher's Upscaling settings download them), else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
+    {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS, FSR 4 or XeSS. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 720p; the scene is never drawn below 720p). DLAA and DLSS (Windows and Linux), FSR 4 and XeSS (Windows) need their vendor's files beside moon-river-launcher (Get DLSS, Get FSR 4 and Get XeSS in the launcher's Upscaling settings download them), else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
      {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance", "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",
-      "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance"},
+      "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance", "xess", "xess_quality", "xess_balanced", "xess_performance", "xess_ultra_performance"},
      {"Off", "FSR 3 Native AA", "FSR 3 Quality", "FSR 3 Balanced", "FSR 3 Performance", "FSR 3 Ultra Performance", "DLAA", "DLSS Quality", "DLSS Balanced", "DLSS Performance", "DLSS Ultra Performance",
-      "FSR 4 Native AA", "FSR 4 Quality", "FSR 4 Balanced", "FSR 4 Performance", "FSR 4 Ultra Performance"}, 0},
-    {"sharpness", "Sharpness", "Sharpens the picture after the upscaler (FSR 3, DLSS or FSR 4 alike). Needs Upscaling on. High values can show bright outlines and more noise.", "MR_SHARPNESS", "0", A_LIVE, 0,
+      "FSR 4 Native AA", "FSR 4 Quality", "FSR 4 Balanced", "FSR 4 Performance", "FSR 4 Ultra Performance", "XeSS Native AA", "XeSS Quality", "XeSS Balanced", "XeSS Performance", "XeSS Ultra Performance"}, 0},
+    {"sharpness", "Sharpness", "Sharpens the picture after the upscaler (FSR 3, DLSS, FSR 4 or XeSS alike). Needs Upscaling on. High values can show bright outlines and more noise.", "MR_SHARPNESS", "0", A_LIVE, 0,
      {"0", "20", "40", "60", "80", "100"}, {"Off", "20 %", "40 %", "60 %", "80 %", "100 %"}, 0},
     {"frame_generation", "Frame generation", "Experimental, Windows. A generated picture between every two frames: twice the frame rate on screen. Needs Upscaling on, a 120 Hz display (or vsync off) and the vendor's files beside moon-river-launcher.exe (Get FSR 4 or Get DLSS in the launcher's Upscaling settings).", "MR_FRAMEGEN", "off", A_LIVE, 0,
      {"off", "on"}, {"Off", "On"}, 0},
