@@ -170,6 +170,9 @@ static void vkd_device_info(VkDeviceCreateInfo *di, const VkExtensionProperties 
          * without extended dynamic state 3. MR_VK_DYN_A2C=0 / 1 forces either way on whole pipelines. */
         const char *e = getenv("MR_VK_DYN_A2C");
         int amd_sc = D.drv.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && strstr(D.drv.driverInfo, "shader compiler") != NULL;
+        /* [issue 161] AMD's frozen Polaris / Vega driver (2.0.279) only; RDNA 2 on the newer driver is fine the usual way (issue 66) */
+        if (D.drv.driverID == VK_DRIVER_ID_AMD_PROPRIETARY && V.props.vendorID == 0x1002 && V.props.driverVersion == 0x00800117) mx_quadtest_set(4);
+        if (mx_quadtest()) printf("nvn_vk: fragment stages with forward jumps only run in order (no wave loop): %s\n", getenv("MR_VK_QUADTEST") ? "MR_VK_QUADTEST" : "AMD's Polaris / Vega Windows driver 2.0.279 (issue 161; MR_VK_QUADTEST=0 = the usual way)");
         D.dyn_a2c = D.has_eds3 && (D.has_gpl || (e && e[0] ? atoi(e) != 0 : !(amd_sc || intel_old)));      /* the libraries hold no alpha to coverage: always dynamic with them */
         printf("nvn_vk: driver: %s, %s (id %d); alpha to coverage: %s\n", D.drv.driverName, D.drv.driverInfo, (int)D.drv.driverID,
                !D.has_eds3 ? "in the pipeline key" : D.dyn_a2c ? (e && e[0] && !atoi(e) && D.has_gpl ? "dynamic state (MR_VK_DYN_A2C=0 needs whole pipelines: MR_VK_GPL=0)" : "dynamic state") : e && e[0] ? "in the pipeline key (MR_VK_DYN_A2C=0)" : amd_sc ? "in the pipeline key: AMD's driver for RDNA 2 and older applies it while the dynamic state says off (issue 50)" : "in the pipeline key: Intel Windows driver below 101.5000 (issue 55)");
