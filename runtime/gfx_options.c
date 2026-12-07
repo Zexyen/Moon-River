@@ -212,6 +212,8 @@ static const char *const k_default_ini =
 ";   It needs an upscaler mode above (any but off: that is where the motion vectors come from), its files beside\r\n"
 ";   moon-river-launcher.exe (below), and a display that shows twice the game's frame rate (120 Hz for 60 fps) or\r\n"
 ";   vsync = off.\r\n"
+";   With a present mode that waits for the display (vsync = on; auto, display, clock and mailbox on a GPU without mailbox)\r\n"
+";   and a display of 120 Hz or more, a frame_rate above half the refresh is held at half the refresh (two pictures each).\r\n"
 ";   Menus, movies and anything without a 3D scene are shown as they are. It adds about half a frame of delay, and the\r\n"
 ";   HUD can smear on generated pictures. Where it cannot run the game is shown as before and the log says why.\r\n"
 ";   Applies while the game runs.\r\n"
