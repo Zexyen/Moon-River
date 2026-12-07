@@ -2246,7 +2246,13 @@ static int pass_begin(void) {
         R.depth.tex->gpu_written = 1; vt->attach_gen = g_attach_gen;
         if (vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT) nvn_vk_missing("a colour format bound as depth target");
         else if (RS_ON && rs_ui_native() && vt->rs && !R.pass_rs && w && (lvl_(vt->w, target_level(&R.depth)) != w || lvl_(vt->h, target_level(&R.depth)) != h)) g_rs_mixed++;      /* session 9 (MR_VK_UI_NATIVE): an unscaled colour target with a scaled depth target: the pass runs WITHOUT depth (counted, reported at exit); PR #8 review: != (not <), above 1.0 the scaled depth is LARGER than the colour */
-        else {
+        else if (rs_render_scale() != rs_scale() && w && vt->rs && !vt->post && R.ncol && R.col[0].tex && !R.col[0].tex->dead && R.col[0].tex->vk && ((VTex *)R.col[0].tex->vk)->post &&
+                 (lvl_(vt->w, target_level(&R.depth)) < w || lvl_(vt->h, target_level(&R.depth)) < h)) {
+            /* [moonriver] Hotel Luigi issue 119: an upscaler is on and the game draws into the picture (a post-scale target) with the
+             * scene's smaller depth still bound. The pass runs WITHOUT depth: with it, it was cut to the depth's area.
+             * shortcut: a draw that does test depth there is no longer hidden by the scene; give such a pass a depth image of the picture's size if one shows up */
+            if (g_rs_twoscale++ == 0) printf("nvn_vk_scale: a pass into the picture (%dx%d) has the scene's smaller depth bound (%dx%d): drawn without depth\n", w, h, lvl_(vt->w, target_level(&R.depth)), lvl_(vt->h, target_level(&R.depth)));
+        } else {
             vt_layout(vt, vt->feedback ? VK_IMAGE_LAYOUT_GENERAL : VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
             da.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO; da.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD; da.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
             da.imageView = target_view(&R.depth, vt); da.imageLayout = vt->layout;
@@ -8133,7 +8139,7 @@ static void vkd_shutdown(void) {
                (long long)g_ta_n, (double)g_ta_bytes / 1048576.0, (double)g_ta_tk * k, (double)g_ta_max_tk * k, (long long)g_late_n, (double)g_late_tk * k, (long long)g_late_fight_n, (double)g_late_fight_tk * k);
     }
     frstat_report();
-    if (g_rs_twoscale) printf("nvn_vk_scale: %lld passes had attachments of both scales (the scene's %.3f, the picture's %.3f): each drawn in the area all of them hold\n", (long long)g_rs_twoscale, (double)rs_render_scale(), (double)rs_scale());
+    if (g_rs_twoscale) printf("nvn_vk_scale: %lld passes had attachments of both scales (the scene's %.3f, the picture's %.3f): each drawn in the area all of them hold, or without the scene's depth\n", (long long)g_rs_twoscale, (double)rs_render_scale(), (double)rs_scale());
     if (RS_ON && rs_ui_native()) printf("nvn_vk_scale: MR_VK_UI_NATIVE=1: the window's textures are kept at the game's size; passes with such a colour target and a SCALED depth target (drawn without depth): %lld\n", (long long)g_rs_mixed);
     if (RS_ON && g_rs_demoted) printf("nvn_vk_scale: %lld textures kept at the game's size: storage images and the depth levels made from them (g_rs_keep)\n", (long long)g_rs_demoted);      /* [moonriver] */
     if (RS_ON && g_rs_fine_draws) printf("nvn_vk_scale: %lld texture reads of the mist's draws given the scaled depth instead of the half-size one kept at the game's size (issue 126; MR_VK_MISTDEPTH=0 off)\n", (long long)g_rs_fine_draws);      /* [moonriver] */
