@@ -217,6 +217,24 @@ int main(int argc, char **argv) {
     panel(dir, "pcmenu_3840x2160", 3840, 2160);
     g_sel = vsr; g_ver++;
     panel(dir, "pcmenu_1920x1080", 1920, 1080);
+    /* page 0's tabs: Graphics and Controls (Quit on both); one row size on every page, and a longer page scrolls */
+    int row_h0;
+    {
+        int bp = row_of("button_prompts"), qr = row_of("quit"), wr = row_of("window");
+        assert(g_sec == 0 && row_on(vsr) && !row_on(bp) && row_on(qr));
+        sec_go(1); g_ver++;
+        assert(g_sec == 1 && g_page == 0 && g_sel == bp && !row_on(vsr) && row_on(qr));
+        panel(dir, "pcmenu_tab_controls_1280x720", 1280, 720);
+        row_h0 = g_row_h;
+        assert(g_scroll == 0 && !g_bar_n);
+        sec_go(0); assert(g_sec == 0 && g_sel == wr);
+        g_sel = qr; g_ver++;
+        panel(dir, "pcmenu_scroll_1280x720", 1280, 720);
+        assert(g_row_h == row_h0 && g_scroll > 0 && g_row_y[wr] < 0 && g_row_y[qr] >= 0 && g_bar_n > g_vis);
+        g_sel = wr; g_ver++;
+        panel(dir, "pcmenu_1280x720", 1280, 720);
+        assert(g_scroll == 0);
+    }
     /* Controls subpage: open, cycle Preset, capture a button via pad with swap-on-conflict, return to page 0 */
     {
         int ctr = row_of("controls"), pr = row_of("bind_preset"), dr = row_of("bind_dodge"), jr = row_of("bind_jump");
@@ -243,9 +261,11 @@ int main(int argc, char **argv) {
         assert(g_bind_on && g_bind[RB_ZR] == RB_B && g_bind[RB_B] == RB_ZR);
         g_sel = dr; g_ver++;
         panel(dir, "pcmenu_controls_1280x720", 1280, 720);
+        assert(g_row_h == row_h0);                         /* the same row size as page 0's */
         /* Reset Preset back to Game's setting and return to page 0 */
         set_value(pr, 0); assert(!g_bind_on && g_cur[pr] == 0);
-        page_go(0, 1); assert(g_page == 0 && g_sel == ctr);
+        sec_go(0);
+        page_go(0, 1); assert(g_page == 0 && g_sec == 1 && g_sel == ctr);      /* back from the page: the Controls tab */
     }
     /* Keyboard & Mouse secondary page: open, mouse settings, primary/secondary capture with menu-key preservation, scroll, reset */
     {
@@ -285,7 +305,7 @@ int main(int argc, char **argv) {
         assert(g_tkb[RB_A] == VK_RETURN);
         /* Scroll down to Movement / Camera keys and render screenshot */
         AcquireSRWLockExclusive(&g_lock);
-        g_sel = move_u; g_kb_col = 0; scroll_ensure(PCM_KB_VIS); g_ver++;
+        g_sel = move_u; g_kb_col = 0; scroll_ensure(g_vis); g_ver++;
         ReleaseSRWLockExclusive(&g_lock);
         assert(g_scroll > 0);
         panel(dir, "pcmenu_kb_scroll_1280x720", 1280, 720);
@@ -294,7 +314,7 @@ int main(int argc, char **argv) {
         assert(activate(rsr, 1) == 1 && g_kb_reset_ask == 0 && nnpad_kb_is_default());
         assert(g_tkb[RB_A] == TKB2(VK_RBUTTON, VK_RETURN) && g_tkb[RB_ZR] == VK_LSHIFT && g_mcam == 1 && g_minv == 0 && g_mspin == 1 && fabsf(g_msens - 1.0f) < 0.01f);
         /* Return to Page 0 focuses Keyboard & mouse row */
-        page_go(0, 2); assert(g_page == 0 && g_sel == kbr);
+        page_go(0, 2); assert(g_page == 0 && g_sec == 1 && g_sel == kbr);
     }
     /* closing: every player reads an idle pad until that player has let go (player 2 = a keyboard holding Esc = Plus) */
     InterlockedExchange(&g_open, 0); Sleep(200);           /* the menu's thread ends: what it does at a close */
