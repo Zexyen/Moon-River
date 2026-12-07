@@ -1002,6 +1002,7 @@ static int cfg_section_key_set(const char *section, const char *key, const char 
         size_t e = s, k = s;
         while (e < len && b[e] != '\n') e++;
         if (e < len) e++;
+        if (s == 0 && len >= 3 && (unsigned char)b[0] == 0xEF && (unsigned char)b[1] == 0xBB && (unsigned char)b[2] == 0xBF) k = 3;      /* UTF-8 BOM, as cfg_parse skips it */
         while (k < e && (b[k] == ' ' || b[k] == '\t')) k++;
         if (k < e && b[k] == '[') {
             if (in_sect && !done) { fprintf(f, "%s = %s%s", key, val, eol); done = 1; }

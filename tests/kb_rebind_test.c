@@ -127,6 +127,13 @@ int main(void) {
     assert(p_kb && p_a && p_ms && p_dev && p_kb < p_a && p_a < p_dev && p_kb < p_ms && p_ms < p_dev);
     free(txt);
 
+    /* 8b. A UTF-8 BOM before the first [section] (Windows Notepad): the writer still finds the section */
+    spit(ini, "\xEF\xBB\xBF[keyboard]\nX = MOUSE1\n");
+    assert(nnpad_mouse_sens_set("2.0") == 1);
+    txt = slurp(ini);
+    assert(!strcmp(txt, "\xEF\xBB\xBF[keyboard]\nX = MOUSE1\nmouse_sensitivity = 2.0\n"));
+    free(txt);
+
     /* 9. Key names: the numpad's operators and the main keyboard's =/+ and - keys */
     assert(nnpad_key_vk("+") == 0xBB && nnpad_key_vk("PLUS") == 0xBB && nnpad_key_vk("EQUALS") == 0xBB && nnpad_key_vk("MINUS") == 0xBD);
     assert(nnpad_key_vk("NUMPLUS") == 0x6B && nnpad_key_vk("NUM-") == 0x6D && nnpad_key_vk("KP_MINUS") == 0x6D && nnpad_key_vk("NUMMUL") == 0x6A &&
