@@ -34,6 +34,9 @@ static const char *g_menu_swap = "off";
 const char *nnpad_menu_swap_setting(void) { return g_menu_swap; }
 int nnpad_menu_swap_set(const char *val) { g_menu_swap = val; return 1; }
 int nnpad_menu_swapped(void) { return !strcmp(g_menu_swap, "on"); }
+static const char *g_deadzone = "0.10";
+const char *nnpad_deadzone_setting(void) { return g_deadzone; }
+int nnpad_deadzone_set(const char *val) { g_deadzone = val; return 1; }
 int nnpad_button_prompts(void) { return 3; }
 int nnpad_prompts_by_letter(void) { return 1; }
 static unsigned char g_bind[16];
@@ -224,6 +227,10 @@ int main(int argc, char **argv) {
         assert(g_sec == 0 && row_on(vsr) && !row_on(bp) && row_on(qr));
         sec_go(1); g_ver++;
         assert(g_sec == 1 && g_page == 0 && g_sel == bp && !row_on(vsr) && row_on(qr));
+        int dz = row_of("deadzone");                       /* controllers.ini's [general] deadzone, 0 .. 50 % */
+        assert(dz >= 0 && row_on(dz) && row_count(dz) == 11 && !strcmp(k_rows[dz].val[g_cur[dz]], "0.10"));
+        change(dz, 1, 0); assert(!strcmp(g_deadzone, "0.15") && !row_restart(dz));
+        set_value(dz, 2); assert(!strcmp(g_deadzone, "0.10"));
         panel(dir, "pcmenu_tab_controls_1280x720", 1280, 720);
         row_h0 = g_row_h;
         assert(g_scroll == 0 && !g_bar_n);

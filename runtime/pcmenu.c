@@ -22,8 +22,8 @@
  * icon from runtime/art/icon.bmp and procedural Moon River night-sky / moon-phase / river-shimmer / glowing-glyph art
  * matching the launcher (launcher/ui/launcher.rcss, launcher/src/ui_render.cpp). The same drawing makes the first-start
  * shader preparation screen (draw_prep) for nvn_vk_draw.c.
- * Some rows are not graphics.ini's: button_prompts and swap_confirm, of controllers.ini.
- * The main page has two tabs at the right of the header, Graphics and Controls (button_prompts, swap_confirm and the two pages' rows;
+ * Some rows are not graphics.ini's: button_prompts, swap_confirm and deadzone, of controllers.ini.
+ * The main page has two tabs at the right of the header, Graphics and Controls (button_prompts, swap_confirm, deadzone and the two pages' rows;
  * Quit on both): L / R on the pad, Q / E on the keyboard or a click change tab. Every row has one size, and a page with more
  * rows than fit scrolls with the chosen one (a bar at the right shows where; the mouse wheel, or a press or drag on the bar).
  * Test aids: MR_PCMENU_SHOT=<folder> (nvn_vk_pcmenu.c), MR_PCMENU_OPEN=<seconds> opens it that long after the first pad
@@ -75,6 +75,8 @@ int nnpad_prompts_set(const char *val);
 const char *nnpad_menu_swap_setting(void);
 int nnpad_menu_swap_set(const char *val);
 int nnpad_menu_swapped(void);
+const char *nnpad_deadzone_setting(void);
+int nnpad_deadzone_set(const char *val);
 int nnpad_button_prompts(void);
 int nnpad_prompts_by_letter(void);
 int nnpad_bind_get(unsigned char *out);
@@ -86,10 +88,10 @@ int nnpad_kb_reset(void);
 int nnpad_kb_is_default(void);
 int prompts_control_type(void);
 
-/* A_PROMPTS, A_MENU_SWAP: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse).
+/* A_PROMPTS, A_MENU_SWAP, A_DEADZONE: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse).
  * A_QUIT: ends the game. A_PRESET / A_BIND: page 1 (Controller). A_KB_RESET..A_KB: page 2 (Keyboard & Mouse). */
 enum {
-    A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_PAGE, A_QUIT,
+    A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_DEADZONE, A_PAGE, A_QUIT,
     A_PRESET, A_BIND,
     A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_MOUSE_SPIN, A_KB
 };
@@ -159,6 +161,9 @@ static const Row k_rows[] = {
      {"auto", "playstation", "xbox", "switch", "keyboard"}, {"Auto", "PlayStation", "Xbox", "Switch", "Keyboard"}, 0},
     {"swap_confirm", "Swap confirm", "Menus confirm with the bottom button and go back with the right one, and show it. Gameplay and the keyboard stay the same. This panel follows when it next opens.", NULL, "off", A_MENU_SWAP, 0,
      {"off", "on"}, {"Off", "On"}, 0},
+    {"deadzone", "Stick dead zone", "How far a stick moves before the game sees it, both sticks. Raise it if the character or the camera moves on its own.", NULL, "0.10", A_DEADZONE, 0,
+     {"0.00", "0.05", "0.10", "0.15", "0.20", "0.25", "0.30", "0.35", "0.40", "0.45", "0.50"},
+     {"0 %", "5 %", "10 %", "15 %", "20 %", "25 %", "30 %", "35 %", "40 %", "45 %", "50 %"}, 0},
     {"controls", "Controller controls", "Rebind every button of gameplay for controllers. Menus keep their own buttons, and the game's prompts follow yours.", NULL, "open", A_PAGE, 0,
      {"open"}, {"Open"}, 1},
     {"kb_controls", "Keyboard & mouse", "Rebind keyboard keys and mouse buttons (primary & secondary slots), and adjust mouse camera settings. Prompts update live.", NULL, "open", A_PAGE, 0,
@@ -247,7 +252,7 @@ __attribute__((constructor)) static void pcmenu_env(void) {
     for (int i = 0; i < NROW; i++) g_env_set[i] = k_rows[i].env && getenv(k_rows[i].env) != NULL;
 }
 static int row_page(int i) { int a = k_rows[i].apply; return a >= A_KB_RESET ? 2 : a >= A_PRESET ? 1 : 0; }
-static int row_sec(int i) { int a = k_rows[i].apply; return a == A_QUIT ? -1 : a == A_PROMPTS || a == A_MENU_SWAP || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
+static int row_sec(int i) { int a = k_rows[i].apply; return a == A_QUIT ? -1 : a == A_PROMPTS || a == A_MENU_SWAP || a == A_DEADZONE || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
 static int row_on(int i) { return g_shown[i] && g_page == row_page(i) && (g_page || row_sec(i) < 0 || row_sec(i) == g_sec) && (strncmp(k_rows[i].key, "hdr_", 4) || nvn_vk_hdr_on()); }      /* HDR's two brightness rows: while the picture goes out as HDR */
 static int row_count(int i) { if (k_rows[i].apply == A_BIND) return 16; if (k_rows[i].apply == A_KB) return 2; int n = 0; while (n < ROW_VALUES && k_rows[i].val[n]) n++; return n; }
 static int find_val(int i, const char *v) {
@@ -354,11 +359,12 @@ static void menu_init(void) {                              /* the first opening:
         if (r->apply == A_BIND || r->apply == A_KB || r->apply == A_KB_RESET || r->apply == A_MOUSE_CAM || r->apply == A_MOUSE_SENS || r->apply == A_MOUSE_INV || r->apply == A_MOUSE_SPIN) {
             g_shown[i] = 1; g_lock_why[i] = 0; continue;
         }
-        int have = r->apply == A_SIZE || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || gfx_ini_get(r->key, v, sizeof v);
+        int have = r->apply == A_SIZE || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_DEADZONE || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || gfx_ini_get(r->key, v, sizeof v);
         if (r->apply == A_WINDOW) { static const char *const w[3] = {"windowed", "borderless", "fullscreen"}; snprintf(v, sizeof v, "%s", w[o->window_mode]); have = 1; }      /* [moonriver] what runs: Big Picture's borderless included (gfx_options.c) */
         else if (r->apply == A_SIZE) snprintf(v, sizeof v, "%dx%d", o->width, o->height);      /* MR_WINDOW included */
         else if (r->apply == A_PROMPTS) snprintf(v, sizeof v, "%s", nnpad_prompts_setting());
         else if (r->apply == A_MENU_SWAP) snprintf(v, sizeof v, "%s", nnpad_menu_swap_setting());
+        else if (r->apply == A_DEADZONE) snprintf(v, sizeof v, "%s", nnpad_deadzone_setting());
         else if (r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET) snprintf(v, sizeof v, "%s", r->dflt);
         else if (!have) snprintf(v, sizeof v, "%s", r->dflt);
         g_shown[i] = !r->optional || have;
@@ -1829,6 +1835,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     if (r->apply == A_SIZE) { char w[16], h[16]; sscanf(r->val[k], "%15[0-9]x%15[0-9]", w, h); ok = gfx_option_set("width", w) && gfx_option_set("height", h); }
     else if (r->apply == A_PROMPTS) { ok = nnpad_prompts_set(r->val[k]); g_fam = nnpad_button_prompts(); g_letter = nnpad_prompts_by_letter(); }      /* the hints and the bind names follow */
     else if (r->apply == A_MENU_SWAP) ok = nnpad_menu_swap_set(r->val[k]);
+    else if (r->apply == A_DEADZONE) ok = nnpad_deadzone_set(r->val[k]);
     else if (r->apply == A_MOUSE_CAM) { ok = nnpad_mouse_cam_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else if (r->apply == A_MOUSE_SENS) { ok = nnpad_mouse_sens_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
     else if (r->apply == A_MOUSE_INV) { ok = nnpad_mouse_inv_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }
