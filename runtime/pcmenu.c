@@ -138,10 +138,14 @@ static const Row k_rows[] = {
      {"on", "off"}, {"On", "Off"}, 0},
     {"hdr", "HDR", "Auto: HDR output while the desktop's HDR is on for this monitor. The scene's lights go above white, up to HDR peak; menus and the HUD stay at white.", NULL, "auto", A_LIVE, 0,
      {"auto", "off", "on"}, {"Auto", "Off", "On"}, 0},
+    {"hdr_format", "HDR format", "HDR10: 10 bits a colour, PQ, BT.2020 (what HDR monitors take). scRGB: 16-bit floating point, linear, where the display driver offers it.", NULL, "hdr10", A_LIVE, 0,
+     {"hdr10", "scrgb"}, {"HDR10", "scRGB"}, 0},
     {"hdr_paper_white", "HDR white", "How bright the game's white is with HDR on. Auto: the desktop's brightness of SDR programs.", NULL, "auto", A_LIVE, 0,
      {"auto", "100", "150", "200", "250", "300", "400"}, {"Auto", "100 nits", "150 nits", "200 nits", "250 nits", "300 nits", "400 nits"}, 0},
     {"hdr_peak", "HDR peak", "How bright the scene's brightest parts get with HDR on: your monitor's peak brightness. Auto: what the desktop says (Linux), 1000 on Windows.", NULL, "auto", A_LIVE, 0,
      {"auto", "400", "600", "800", "1000", "1500", "2000", "4000"}, {"Auto", "400 nits", "600 nits", "800 nits", "1000 nits", "1500 nits", "2000 nits", "4000 nits"}, 0},
+    {"hdr_gamma", "HDR gamma", "How the game's colours are read with HDR on. Gamma 2.2: as an SDR monitor shows them (deep blacks). sRGB: as Windows shows SDR programs in HDR (lighter dark parts).", NULL, "2.2", A_LIVE, 0,
+     {"2.2", "srgb"}, {"Gamma 2.2", "sRGB"}, 0},
     {"aspect", "Picture fit", "Keep shape: keeps aspect with bars. Stretch: fills window. Native: draws at monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+; applies at next start).", NULL, "keep", A_LIVE, 0,
      {"keep", "stretch", "wide"}, {"Keep shape", "Stretch", "Native"}, 0},
     {"aspect_ratio", "Aspect ratio", "The game's native aspect ratio. Auto matches your window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+. Applies at next start.", "RECOMPS_ASPECT", "16:9", A_RESTART, 0,
@@ -253,7 +257,7 @@ __attribute__((constructor)) static void pcmenu_env(void) {
 }
 static int row_page(int i) { int a = k_rows[i].apply; return a >= A_KB_RESET ? 2 : a >= A_PRESET ? 1 : 0; }
 static int row_sec(int i) { int a = k_rows[i].apply; return a == A_QUIT ? -1 : a == A_PROMPTS || a == A_MENU_SWAP || a == A_DEADZONE || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
-static int row_on(int i) { return g_shown[i] && g_page == row_page(i) && (g_page || row_sec(i) < 0 || row_sec(i) == g_sec) && (strncmp(k_rows[i].key, "hdr_", 4) || nvn_vk_hdr_on()); }      /* HDR's two brightness rows: while the picture goes out as HDR */
+static int row_on(int i) { return g_shown[i] && g_page == row_page(i) && (g_page || row_sec(i) < 0 || row_sec(i) == g_sec) && (strncmp(k_rows[i].key, "hdr_", 4) || nvn_vk_hdr_on() || (!strcmp(k_rows[i].key, "hdr_format") && gfx_options()->hdr_scrgb)); }      /* HDR's format, brightness and gamma rows: while the picture goes out as HDR (the format also while scRGB is picked: a driver without it leaves the picture SDR, and this row is the way back to HDR10) */
 static int row_count(int i) { if (k_rows[i].apply == A_BIND) return 16; if (k_rows[i].apply == A_KB) return 2; int n = 0; while (n < ROW_VALUES && k_rows[i].val[n]) n++; return n; }
 static int find_val(int i, const char *v) {
     for (int k = 0; k < row_count(i); k++) {
@@ -1916,7 +1920,7 @@ static void mouse_at(int *x, int *y, int *down) {          /* window pixels; -1 
 }
 static DWORD WINAPI menu_thread(LPVOID arg) {
     (void)arg;
-    int prev_dir = 0, prev_ok = 1, prev_back = 1, prev_tab = 1, prev_click = 1, prev_del = 1, rep_at = 0, mx0 = -2, my0 = -2;
+    int prev_dir = 0, prev_ok = 1, prev_back = 1, prev_tab = 1, prev_click = 1, prev_del = 1, rep_at = 0, mx0 = -2, my0 = -2, prev_hdr = nvn_vk_hdr_on();
     ULONGLONG t_dir = 0;
     float sens; int inv;
     display_mouse_want(0);                                 /* the cursor back for the menu (the mouse camera lets it go) */
@@ -1978,6 +1982,12 @@ static DWORD WINAPI menu_thread(LPVOID arg) {
             if (!InterlockedExchange(&g_job, 1) && !nvn_front_post_pcmenu()) InterlockedExchange(&g_job, 0);
             Sleep(16);
             continue;
+        }
+        int cur_hdr = nvn_vk_hdr_on();
+        if (cur_hdr != prev_hdr || !row_on(g_sel)) {       /* HDR went on or off, or the chosen row hid (HDR10 picked back where the driver has neither): the chosen one stays a shown one */
+            prev_hdr = cur_hdr;
+            while (!row_on(g_sel) && g_sel > 0) g_sel--;
+            g_ver++;
         }
         int was_sel = g_sel, was_cur[NROW], was_page = g_page, was_col = g_kb_col, was_scroll = g_scroll;
         memcpy(was_cur, g_cur, sizeof g_cur);

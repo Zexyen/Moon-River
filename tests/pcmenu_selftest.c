@@ -13,7 +13,8 @@ int nnhid_menu_key(int vk) { (void)vk; return 0; }
 static int g_any_vk;
 int nnhid_menu_any_vk(void) { return g_any_vk; }
 int nvn_front_post_pcmenu(void) { return 1; }
-int nvn_vk_hdr_on(void) { return 0; }
+static int g_hdr_on;
+int nvn_vk_hdr_on(void) { return g_hdr_on; }
 void display_vsync_apply(void) { g_vsync_applied++; }
 int display_window_apply(void) { g_win_applied++; return 1; }
 void display_quit(void) {}
@@ -155,6 +156,9 @@ int main(int argc, char **argv) {
     assert(!gfx_options()->surround && gfx_options()->volume == 1.0f);
     assert(gfx_option_set("volume", "150") && gfx_options()->volume == 1.5f && gfx_option_set("volume", "999") && gfx_options()->volume == 2.0f);
     assert(gfx_option_set("volume", "100") && gfx_options()->volume == 1.0f);
+    /* HDR's format and gamma are live too (nvn_vk_draw.c makes a new swapchain for a new format) */
+    assert(gfx_option_set("hdr_format", "scrgb") && gfx_options()->hdr_scrgb == 1 && gfx_option_set("hdr_gamma", "srgb") && gfx_options()->hdr_srgb == 1);
+    assert(gfx_option_set("hdr_format", "hdr10") && gfx_options()->hdr_scrgb == 0 && gfx_option_set("hdr_gamma", "2.2") && gfx_options()->hdr_srgb == 0);
     { int ao = row_of("audio_output"), vo = row_of("volume"); assert(ao >= 0 && row_count(ao) == 2 && k_rows[ao].apply == A_RESTART && vo >= 0 && row_count(vo) == 9 && k_rows[vo].apply == A_LIVE); }
     { int cf = row_of("cutscene_fps"); assert(cf >= 0 && row_count(cf) == 2 && !strcmp(k_rows[cf].val[0], "30") && !strcmp(k_rows[cf].val[1], "60")); }
     spit(ini, "window = windowed\nwidth = 1280\nheight = 720\nvsync = auto\nresolution_scale = 1.5\nanisotropic_filtering = 8\n");      /* LF file */
@@ -241,6 +245,25 @@ int main(int argc, char **argv) {
         g_sel = wr; g_ver++;
         panel(dir, "pcmenu_1280x720", 1280, 720);
         assert(g_scroll == 0);
+        /* HDR on: its format, white, peak and gamma rows appear on the Graphics tab, and the list still scrolls to them */
+        int hr = row_of("hdr"), hf = row_of("hdr_format"), hg = row_of("hdr_gamma");
+        assert(hf == hr + 1 && hg >= 0 && row_on(hr) && !row_on(hf) && !row_on(hg));
+        g_hdr_on = 1;
+        assert(row_on(hf) && row_on(row_of("hdr_paper_white")) && row_on(row_of("hdr_peak")) && row_on(hg));
+        g_sel = hg; g_ver++;
+        panel(dir, "pcmenu_hdr_1280x720", 1280, 720);
+        assert(g_row_y[hg] >= 0 && g_row_h == row_h0);
+        change(hf, 1, 0); assert(gfx_options()->hdr_scrgb == 1 && !row_restart(hf));
+        set_value(hf, 0); assert(gfx_options()->hdr_scrgb == 0);
+        Sleep(60);                                         /* the menu's thread sees HDR go off: the chosen row steps back to a shown one */
+        g_hdr_on = 0; Sleep(80);
+        assert(row_on(g_sel) && g_sel == hr);
+        /* scRGB on a driver without it leaves HDR off: the format row stays, the way back to HDR10 */
+        set_value(hf, 1); assert(row_on(hf) && !row_on(hg));
+        g_sel = hf; g_ver++;
+        set_value(hf, 0); assert(!row_on(hf));
+        Sleep(80); assert(g_sel == hr);                     /* HDR10 picked back with HDR still off: the format row hides, the choice steps back to HDR */
+        g_sel = wr; g_ver++;
     }
     /* Controls subpage: open, cycle Preset, capture a button via pad with swap-on-conflict, return to page 0 */
     {
