@@ -5,19 +5,22 @@
  * Bayonetta 2 draws forward into one RGBA8 scene with a depth pre-pass (no normals). AO goes onto the opaque scene only:
  * fsr_draw calls ao_run before the frame's first scene draw that is not opaque (ao_opaque), so the transparent draws,
  * effects, light shafts, bloom and HUD come after it. In the logged frames (Chapter IX gameplay and fly-by) that is
- * always the same far background layer, right after the last opaque draw. Two compute passes:
+ * always the same far background layer, right after the last opaque draw. Three compute passes:
  *  - gen, at half size (at most 1080 lines: a third above 2160): GTAO (XeGTAO's form, 2 slices x 2 sides x 4 steps) on the
  *    view positions made from the depth (D3D projection, 0 near, not reversed: L = B / (d + A), c3[26], c3[27]), normals
- *    from the depth (the nearer of each pair of neighbours); out: visibility and the view distance;
- *  - apply, at the scene's size: a depth-weighted average of the 4 x 4 half-size texels centred on the pixel (each of the
- *    16 noise phases once), faded out between 60 and 100 m (the depth is coarse that far: 2.4 mm a step at 60 m), multiplied
- *    into the scene's RGB in place (a storage image; its alpha is the bloom's mask and stays).
+ *    from the depth (the nearer of each pair of neighbours); out: visibility, the view distance and its slope;
+ *  - blur, at half size: a depth-aware 5 x 5 average (1 2 2 2 1 a row: each of the 16 noise phases the same weight), the
+ *    neighbours' distances compared with the centre's plane (its slope), so the noise goes without the AO crossing edges;
+ *  - apply, at the scene's size: bilinear from the 4 nearest half-size texels, each weighted by how well its depth (and
+ *    slope) matches the pixel's (no half-size steps: issue #90's "blocky" without an upscaler), faded out between 60 and
+ *    100 m (the depth is coarse that far: 2.4 mm a step at 60 m), multiplied into the scene's RGB in place (a storage
+ *    image; its alpha is the bloom's mask and stays).
  * The scene is display-referred (the composite's LUT is identity in the frames read), so the visibility multiplies the
  * stored values as XeGTAO's vis^2.2 would the light; vis^1.5 makes it read at a normal viewing distance (tuned by eye,
  * Chapter IX). Radius 1 m (the game's units are metres: Bayonetta is ~1.9 tall).
  * MR_AO = 0 | 1 | show (the AO term as the picture) | alt (on and off every 30 frames, an A/B in one run) wins over the option. */
 
-static struct { int ok; VkDescriptorSetLayout dl[2]; VkPipelineLayout pl[2]; VkPipeline pipe[2]; FImg img; LONG64 runs, skipped; } A;      /* ok: 0 not made, 1 ready, -1 failed */
+static struct { int ok; VkDescriptorSetLayout dl[3]; VkPipelineLayout pl[3]; VkPipeline pipe[3]; FImg img, img2; LONG64 runs, skipped; } A;      /* ok: 0 not made, 1 ready, -1 failed */
 
 static int ao_want(void) {                         /* 0 off, 1 on, 2 the AO term as the picture */
     static int env = -2;
@@ -46,16 +49,18 @@ static const char k_ao_gen[] = AO_HEAD
     "  if (p.x >= int(pc.sz.z) || p.y >= int(pc.sz.w)) return;\n"
     "  int dv = int(pc.ab.z);\n  ivec2 f = p * dv;\n"
     "  float L = lin(f);\n"
-    "  if (L > 100.0) { imageStore(ao_out, p, vec4(1.0, L, 0.0, 0.0)); return; }\n"
+    "  if (L > 100.0) { imageStore(ao_out, p, vec4(1.0, min(L, 6e4), 0.0, 0.0)); return; }\n"
     "  vec3 c = vpos(f, L);\n"
     "  ivec2 e = ivec2(pc.sz.xy) - 1, ox = ivec2(dv, 0), oy = ivec2(0, dv);\n"      /* at the edges the other side, mirrored: a neighbour clamped onto the centre gives no normal (NaN) */
     "  vec3 l = tap(f.x >= dv ? f - ox : f + ox), r = tap(f.x + dv <= e.x ? f + ox : f - ox), u = tap(f.y >= dv ? f - oy : f + oy), b = tap(f.y + dv <= e.y ? f + oy : f - oy);\n"
-    "  vec3 dx = abs(c.z - l.z) < abs(r.z - c.z) ? c - l : r - c;\n"
-    "  vec3 dy = abs(c.z - u.z) < abs(b.z - c.z) ? c - u : b - c;\n"
+    "  vec3 dl = f.x >= dv ? c - l : l - c, dr = f.x + dv <= e.x ? r - c : c - r;\n"      /* rightward and downward differences, a mirrored one turned round */
+    "  vec3 du = f.y >= dv ? c - u : u - c, db = f.y + dv <= e.y ? b - c : c - b;\n"
+    "  vec3 dx = abs(dl.z) < abs(dr.z) ? dl : dr, dy = abs(du.z) < abs(db.z) ? du : db;\n"
     "  vec3 V = normalize(-c);\n"
     "  vec3 cr = cross(dx, dy);\n  vec3 n = dot(cr, cr) > 1e-20 ? normalize(cr) : V;\n  if (dot(n, V) < 0.0) n = -n;\n"
+    "  vec2 g = clamp(vec2(-dx.z, -dy.z), -L, L);\n"            /* the view distance's slope, a texel of this image to the right and down (the nearer side's); bounded: a strand against the sky (~1e6 m there) would overflow the half float to Inf, and 0 * Inf is a NaN (black) in blur and apply */
     "  float rpx = min(pc.k.x * 0.5 * pc.sz.y * pc.pj.y / L, pc.k.z);\n"      /* the radius on the screen, in scene pixels */
-    "  if (rpx < 1.5 * float(dv)) { imageStore(ao_out, p, vec4(1.0, L, 0.0, 0.0)); return; }\n"
+    "  if (rpx < 1.5 * float(dv)) { imageStore(ao_out, p, vec4(1.0, L, g)); return; }\n"
     "  float fmul = -1.0 / pc.k.y, fadd = (pc.k.x - pc.k.y) / pc.k.y + 1.0;\n"
     "  int ix = (p.x + int(pc.ab.w)) & 3, iy = p.y & 3;\n"
     "  float n1 = float(((ix * 2 + iy * 3) & 3) * 4 + ((ix + iy * 2) & 3)) / 16.0;\n"      /* 4 x 4 interleaved: the slice's angle */
@@ -85,9 +90,29 @@ static const char k_ao_gen[] = AO_HEAD
     "    float i1 = (cn + 2.0 * a1 * sin(ang) - cos(2.0 * a1 - ang)) * 0.25;\n"
     "    vis += pnl * (i0 + i1);\n"
     "  }\n"
-    "  imageStore(ao_out, p, vec4(clamp(vis * 0.5, 0.0, 1.0), L, 0.0, 0.0));\n"
+    "  imageStore(ao_out, p, vec4(clamp(vis * 0.5, 0.0, 1.0), L, g));\n"
     "}\n";
-static const char k_ao_apply[] = AO_HEAD
+/* the same depth within the noise of the view distance's slope: tol is 3 % of the distance (a surface seen edge on
+ * moves more than that in a texel, the slope takes it out) */
+#define AO_W "float dw(float e, float L) { return exp(-e / (0.03 * L + 1e-3)); }\n"
+static const char k_ao_blur[] = AO_HEAD AO_W
+    "layout(set = 0, binding = 1) uniform texture2D ao_tex;\n"
+    "layout(set = 0, binding = 2, rgba16f) writeonly uniform image2D ao_out;\n"
+    "void main() {\n"
+    "  ivec2 p = ivec2(gl_GlobalInvocationID.xy), hs = ivec2(pc.sz.zw) - 1;\n"
+    "  if (p.x > hs.x || p.y > hs.y) return;\n"
+    "  vec4 c = texelFetch(ao_tex, p, 0);\n"
+    "  if (c.y > 100.0) { imageStore(ao_out, p, c); return; }\n"
+    "  const float k[5] = float[5](1.0, 2.0, 2.0, 2.0, 1.0);\n"      /* 5 taps, the ends half: each of the 4 noise phases a row the same weight, and centred */
+    "  float sum = 0.0, ws = 0.0;\n"
+    "  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) {\n"
+    "    vec2 t = texelFetch(ao_tex, clamp(p + ivec2(i, j), ivec2(0), hs), 0).xy;\n"
+    "    float w = k[i + 2] * k[j + 2] * dw(abs(t.y - (c.y + float(i) * c.z + float(j) * c.w)), c.y);\n"
+    "    sum += w * t.x; ws += w;\n"
+    "  }\n"
+    "  imageStore(ao_out, p, vec4(mix(1.0, sum / ws, min(ws / 16.0, 1.0)), c.yzw));\n"      /* a texel with few of its own depth around (a hair, a strand thinner than the blur; ws >= 4: the centre) keeps its noise: it fades to none */
+    "}\n";
+static const char k_ao_apply[] = AO_HEAD AO_W
     "layout(set = 0, binding = 1) uniform texture2D ao_tex;\n"
     "layout(set = 0, binding = 2, rgba8) uniform image2D scene;\n"
     "void main() {\n"
@@ -96,15 +121,19 @@ static const char k_ao_apply[] = AO_HEAD
     "  float L = lin(p);\n"
     "  float m = 1.0;\n"
     "  if (L < 100.0) {\n"
-    "    vec2 hp = (vec2(p) + 0.5) / pc.ab.z - 0.5;\n"      /* the pixel's place among the half-size texels: the 4 x 4 window centred on it (not one window a block) */
-    "    ivec2 q = ivec2(round(hp - 1.5)), hs = ivec2(pc.sz.zw) - 1;\n"
-    "    float sum = 0.0, ws = 0.0;\n"
-    "    for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {\n"      /* the 16 noise phases, each once */
-    "      vec2 t = texelFetch(ao_tex, clamp(q + ivec2(i, j), ivec2(0), hs), 0).rg;\n"
-    "      float w = exp(-abs(t.y - L) / (0.05 * L));\n"
-    "      sum += w * t.x; ws += w;\n"
+    "    vec2 hp = vec2(p) / pc.ab.z;\n"      /* in AO texels: texel q was made at pixel q * div */
+    "    ivec2 q = ivec2(floor(hp)), hs = ivec2(pc.sz.zw) - 1;\n"
+    "    vec2 fr = hp - vec2(q);\n"
+    "    float sum = 0.02, ws = 0.02;\n"      /* and "no AO" a little: a pixel none of the 4 matches (a detail thinner than a texel) gets none */
+    "    for (int j = 0; j < 2; j++) for (int i = 0; i < 2; i++) {\n"      /* bilinear, each of the 4 by how well its depth (carried here by its slope) matches the pixel's */
+    "      ivec2 t = clamp(q + ivec2(i, j), ivec2(0), hs);\n"
+    "      vec4 s = texelFetch(ao_tex, t, 0);\n"
+    "      float e = abs(L - (s.y + (hp.x - float(t.x)) * s.z + (hp.y - float(t.y)) * s.w));\n"
+    "      float w = (i == 1 ? fr.x : 1.0 - fr.x) * (j == 1 ? fr.y : 1.0 - fr.y) + 1e-3;\n"
+    "      w *= dw(e, L);\n"
+    "      sum += w * s.x; ws += w;\n"
     "    }\n"
-    "    float vis = ws > 1e-4 ? sum / ws : 1.0;\n"
+    "    float vis = sum / ws;\n"
     "    m = mix(1.0, pow(vis, 1.5), 1.0 - smoothstep(60.0, 100.0, L));\n"
     "  }\n"
     "  if (pc.k.w > 1.5) { imageStore(scene, p, vec4(vec3(m), imageLoad(scene, p).a)); return; }\n"
@@ -115,20 +144,22 @@ static const char k_ao_apply[] = AO_HEAD
 
 static int ao_setup(void) {
     if (!D.has_push) { printf("nvn_vk_ao: ambient occlusion is off: the device has no VK_KHR_push_descriptor\n"); return 0; }
-    static const VkDescriptorType k[2][3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}};
-    const char *src[2] = {k_ao_gen, k_ao_apply};
-    for (int p = 0; p < 2; p++) {
+    static const VkDescriptorType k[3][3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
+                                             {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}};
+    const char *src[3] = {k_ao_gen, k_ao_blur, k_ao_apply}, *name[3] = {"ambient occlusion", "ambient occlusion: blur", "ambient occlusion: apply"};
+    for (int p = 0; p < 3; p++) {
+        int nb = p ? 3 : 2;
         VkDescriptorSetLayoutBinding lb[3];
-        for (int i = 0; i < 2 + p; i++) { VkDescriptorSetLayoutBinding b = {(uint32_t)i, k[p][i], 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}; lb[i] = b; }
+        for (int i = 0; i < nb; i++) { VkDescriptorSetLayoutBinding b = {(uint32_t)i, k[p][i], 1, VK_SHADER_STAGE_COMPUTE_BIT, NULL}; lb[i] = b; }
         VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
-        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = (uint32_t)(2 + p); li.pBindings = lb;
+        li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = (uint32_t)nb; li.pBindings = lb;
         VKC(vkCreateDescriptorSetLayout(V.device, &li, NULL, &A.dl[p]));
         VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 64};
         VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pli.setLayoutCount = 1; pli.pSetLayouts = &A.dl[p]; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pr;
         VKC(vkCreatePipelineLayout(V.device, &pli, NULL, &A.pl[p]));
         uint64_t h;
-        VkShaderModule mod = module_from_glsl(5, src[p], p ? "ambient occlusion: apply" : "ambient occlusion", &h);
+        VkShaderModule mod = module_from_glsl(5, src[p], name[p], &h);
         if (!mod) { printf("nvn_vk_ao: ambient occlusion is off: a pass did not compile\n"); return 0; }
         VkComputePipelineCreateInfo ci = {VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
         ci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO; ci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT; ci.stage.module = mod; ci.stage.pName = "main"; ci.layout = A.pl[p];
@@ -173,8 +204,9 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
     pass_end();
     cmd_begin();
     if (!A.img.vt || A.img.vt->w < hw || A.img.vt->h < hh) {      /* only grows: the game's resolution levels change the scene's size every few seconds */
-        if (A.img.vt) vt_garbage(A.img.vt);
+        if (A.img.vt) { vt_garbage(A.img.vt); vt_garbage(A.img2.vt); }
         fsr_img(&A.img, VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, 1, 1);
+        fsr_img(&A.img2, VK_FORMAT_R16G16B16A16_SFLOAT, hw, hh, 1, 1);
         printf("nvn_vk_ao: AO image %dx%d (scene %dx%d)\n", hw, hh, w, h);
     }
     pt_mark(w, h, 0, 0x119, 0, 0, 1);              /* MR_VK_PASSTIME: AO as a kind of its own, "format 0x119" */
@@ -192,9 +224,13 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
     {   VkImageView v[2] = {dview, A.img.all}; VkImageLayout l[2] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL}; VkDescriptorType t[2] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
         ao_dispatch(0, 2, v, l, t, pc, (uint32_t)(hw + 7) / 8, (uint32_t)(hh + 7) / 8); }
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-    {   VkImageView v[3] = {dview, A.img.all, cview}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
+    {   VkImageView v[3] = {dview, A.img.all, A.img2.all}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorType t[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
-        ao_dispatch(1, 3, v, l, t, pc, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8); }
+        ao_dispatch(1, 3, v, l, t, pc, (uint32_t)(hw + 7) / 8, (uint32_t)(hh + 7) / 8); }
+    fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    {   VkImageView v[3] = {dview, A.img2.all, cview}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorType t[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+        ao_dispatch(2, 3, v, l, t, pc, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8); }
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     R.pipe_bound = NULL; dsh_forget(); R.dyn_dirty = R.vi_dirty = R.dyn3_dirty = 1;      /* a pipeline and dynamic state of our own */
     if (!A.runs++) printf("nvn_vk_ao: first AO pass, frame %lld, scene %dx%d, AO %dx%d\n", (long long)F.frame, w, h, hw, hh);
@@ -202,7 +238,7 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
 
 /* fsr_shutdown: the image already went with the rest (g_vtex_all) */
 static void ao_shutdown(void) {
-    for (int p = 0; p < 2; p++) {
+    for (int p = 0; p < 3; p++) {
         if (A.pipe[p]) vkDestroyPipeline(V.device, A.pipe[p], NULL);
         if (A.pl[p]) vkDestroyPipelineLayout(V.device, A.pl[p], NULL);
         if (A.dl[p]) vkDestroyDescriptorSetLayout(V.device, A.dl[p], NULL);
