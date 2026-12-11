@@ -241,6 +241,37 @@ fn store_field(line: &str) -> Result<(u32, u64), String> {
     Ok((base, off))
 }
 
+/// The constant a `movz` (+ optional `movk`) pair leaves in x`reg` before `lines[j]`: the offset register of
+/// `c->x[BASE] + ((uint64_t)c->x[reg])` fields beyond the immediate range (player + 0x1029c, issue #98).
+fn const_before(lines: &[String], lo: usize, j: usize, reg: u32) -> Option<u64> {
+    let mut low: Option<u64> = None;
+    for k in (lo.max(j.saturating_sub(8))..j).rev() {
+        if is_call(&lines[k]) {
+            return None;
+        }
+        if !assigns_x(&lines[k], reg) {
+            continue;
+        }
+        if low.is_none() {
+            if let Some(v) = match_movk(&lines[k], reg) {
+                low = Some(v);
+                continue;
+            }
+        }
+        let (r, hi) = match_movw(&lines[k])?;
+        return (r == reg).then(|| low.map_or(hi, |l| (hi & !0xffff) | l));
+    }
+    None
+}
+
+/// `(base, index register, tail)` of `{  uint64_t a = c->x[BASE] + ((uint64_t)c->x[IDX]); <tail>`
+fn indexed_field(line: &str) -> Option<(u32, u32, &str)> {
+    let r = body_of(line)?.strip_prefix("{  uint64_t a = c->x[")?;
+    let (base, r) = parse_u32_prefix(r)?;
+    let (idx, r) = parse_u32_prefix(r.strip_prefix("] + ((uint64_t)c->x[")?)?;
+    Some((base, idx, r.strip_prefix("]); ")?))
+}
+
 fn assigns_x(line: &str, reg: u32) -> bool {
     body_of(line).is_some_and(|b| b.starts_with(&format!("c->x[{}] = ", reg)))
 }
@@ -372,7 +403,14 @@ fn patch_int(lines: &mut [String], lo: usize, i: usize, key: u64) -> Result<(), 
     let wr_pos = store_s.find("wr32(a, (uint32_t)c->x[").ok_or_else(|| format!("post_lift: {}: expected wr32 store", what))?;
     let (mut reg, _) = parse_u32_prefix(&store_s[wr_pos + "wr32(a, (uint32_t)c->x[".len()..])
         .ok_or_else(|| format!("post_lift: {}: bad store reg", what))?;
-    let (base, off) = store_field(store_s)?;
+    let indexed = indexed_field(store_s).filter(|(_, _, tail)| tail.starts_with("wr32(a, (uint32_t)c->x["));
+    let (base, off) = match indexed {
+        Some((base, idx, _)) => (
+            base,
+            const_before(lines, lo, i, idx).ok_or_else(|| format!("post_lift: {}: offset register x{} is not a constant", what, idx))?,
+        ),
+        None => store_field(store_s)?,
+    };
 
     let k_lo = lo.max(i.saturating_sub(14));
     for k in (k_lo..i).rev() {
@@ -432,7 +470,13 @@ fn patch_int(lines: &mut [String], lo: usize, i: usize, key: u64) -> Result<(), 
         }
         check_base(lines, k + 1, i, base, &what)?;
         let load_lo = lo.max(k.saturating_sub(12));
-        if !(load_lo..k).any(|j| match_ldx(&lines[j], base, off, src)) {
+        let loads = |j: usize| {
+            match_ldx(&lines[j], base, off, src)
+                || indexed_field(&lines[j]).is_some_and(|(b, idx, tail)| {
+                    b == base && tail == format!("c->x[{}] = (uint64_t)(rd32(a));  }}", src) && const_before(lines, lo, j, idx) == Some(off)
+                })
+        };
+        if !(load_lo..k).any(loads) {
             return Err(format!("post_lift: {}: stepped value not loaded from stored field", what));
         }
         let call = format!(
@@ -1543,6 +1587,18 @@ mod tests {
         ].into_iter().map(String::from).collect();
         patch_fs(&mut rot, 0, 4, 1, 0x7100601ed0, true, Some(1), Some(19)).unwrap();
         assert!(rot[1].contains("(c->v[1].f[0] * recomps_fps_fs(c, 0x7100601ed0ULL, c->x[19]))"));
+
+        // issue #98: the magic drain of the summoned butterflies (gauge - table constant, the gauge at x9 + 0xa4ec)
+        let mut fly: Vec<String> = vec![
+            "void f_7100d90cc0(Ctx *c) {",
+            "L_7100d90d98: {  uint64_t a = c->x[9] + ((uint64_t)c->x[10]); c->v[0] = rdv(a, 4);  }",
+            "L_7100d90d9c: {  uint64_t a = c->x[8] + (((uint64_t)(uint32_t)c->x[11]) << 2); c->v[1] = rdv(a, 4);  }",
+            "L_7100d90da8: { float t = fnan32(c->v[0].f[0] - c->v[1].f[0]); vzero(&c->v[0]); c->v[0].f[0] = t; }",
+            "L_7100d90db8: {  uint64_t a = c->x[9] + ((uint64_t)c->x[10]); wrv(a, &c->v[0], 4);  }",
+            "}",
+        ].into_iter().map(String::from).collect();
+        patch_fs(&mut fly, 0, 5, 3, 0x7100d90da8, true, Some(1), Some(9)).unwrap();
+        assert!(fly[3].contains("fnan32(c->v[0].f[0] - (c->v[1].f[0] * recomps_fps_fs(c, 0x7100d90da8ULL, c->x[9])))"));
     }
 
     #[test]
@@ -1675,5 +1731,39 @@ mod tests {
         .collect();
         patch_int(&mut lines, 0, 3, 0x7100c8fa08).unwrap();
         assert!(lines[2].contains("adds32_f(&fl, (uint32_t)c->x[8], ~(uint32_t)recomps_fps_ci(c, 0x7100c8fa08ULL, c->x[19] + 8ULL, (uint32_t)c->x[8], 1, -1), 1)"));
+
+        // issue #98: the Punch / Kick press windows of f_7100027754 (two counters loaded first, then stepped; the
+        // second one sits at player + 0x1029c, an offset the game builds in a register)
+        let mut pk: Vec<String> = vec![
+            "void f_7100027754(Ctx *c) {",
+            "L_7100027e30: c->x[9] = (uint32_t)(0x10000ULL);",
+            "L_7100027e34: c->x[9] = (uint32_t)(((uint32_t)c->x[9] & ~0xffffULL) | 0x298ULL);",
+            "L_7100027e38: c->x[8] = (uint32_t)(0x10000ULL);",
+            "L_7100027e3c: c->x[8] = (uint32_t)(((uint32_t)c->x[8] & ~0xffffULL) | 0x29cULL);",
+            "L_7100027e40: c->x[9] = (uint64_t)(c->x[19] + c->x[9]);",
+            "L_7100027e44: {  uint64_t a = c->x[9] + 0ULL; c->x[10] = (uint64_t)(rd32(a));  }",
+            "L_7100027e48: {  uint64_t a = c->x[19] + ((uint64_t)c->x[8]); c->x[8] = (uint64_t)(rd32(a));  }",
+            "L_7100027e4c: c->x[10] = (uint32_t)(adds32_f(&fl, (uint32_t)c->x[10], ~(uint32_t)1ULL, 1));",
+            "L_7100027e50: if (cond_f(&fl, 11)) goto L_7100027e58;",
+            "L_7100027e54: {  uint64_t a = c->x[9] + 0ULL; wr32(a, (uint32_t)c->x[10]);  }",
+            "L_7100027e58: c->x[8] = (uint32_t)(adds32_f(&fl, (uint32_t)c->x[8], ~(uint32_t)1ULL, 1));",
+            "L_7100027e5c: if (cond_f(&fl, 11)) goto L_7100027e6c;",
+            "L_7100027e60: c->x[9] = (uint32_t)(0x10000ULL);",
+            "L_7100027e64: c->x[9] = (uint32_t)(((uint32_t)c->x[9] & ~0xffffULL) | 0x29cULL);",
+            "L_7100027e68: {  uint64_t a = c->x[19] + ((uint64_t)c->x[9]); wr32(a, (uint32_t)c->x[8]);  }",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        patch_int(&mut pk, 0, 10, 0x7100027e54).unwrap();
+        patch_int(&mut pk, 0, 15, 0x7100027e68).unwrap();
+        assert!(pk[8].contains("~(uint32_t)recomps_fps_ci(c, 0x7100027e54ULL, c->x[9] + 0ULL, (uint32_t)c->x[10], 1, -1), 1)"));
+        assert!(pk[11].contains("~(uint32_t)recomps_fps_ci(c, 0x7100027e68ULL, c->x[19] + 66204ULL, (uint32_t)c->x[8], 1, -1), 1)"));
+        // the offset register must be a known constant, and the value stepped must come from that field
+        pk[14] = "L_7100027e64: c->x[9] = (uint64_t)(c->x[19] + c->x[9]);".to_string();
+        assert!(patch_int(&mut pk, 0, 15, 0x7100027e68).is_err());
+        pk[14] = "L_7100027e64: c->x[9] = (uint32_t)(((uint32_t)c->x[9] & ~0xffffULL) | 0x2a0ULL);".to_string();
+        assert!(patch_int(&mut pk, 0, 15, 0x7100027e68).is_err());
     }
 }
