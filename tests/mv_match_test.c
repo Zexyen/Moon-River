@@ -33,6 +33,13 @@ int main(void) {
         ok = ok && !mv_pair(&f[0], &f[1], 2, 5, 0x400, 2, sizeof fx, (uint8_t *)fx, &fr);      /* its vertices changed */
         ok = ok && !mv_pair(&f[0], &f[1], 2, 6, 0x500, 9, sizeof t1, (uint8_t *)t1, &fr);      /* a new object */
         ok = ok && !mv_pair(&f[1], &f[0], 4, 7, 0x100, 9, sizeof e1, (uint8_t *)e1, &fr);      /* frame 3 was not drawn */
+        {   /* [issue 97] twins that stand still: the texture scroll values after the matrices move more than the twins differ */
+            float s1[32] = {1, 0, 0, -151, 0, 1, 0, -17, 0, 0, 1, 641, [16] = 1.45f, 0, 0, 684, 0, 1.45f, 0, 443}, s2[32] = {0, 0, -1, -129, 0, 1, 0, -11, 1, 0, 0, 580, [16] = 1.3f, 0, 0, 1013, 0, 1.3f, 0, 162};
+            float m1[32]; memcpy(m1, s1, sizeof m1); m1[16] = m1[21] = 0.64f; m1[19] = 1010; m1[23] = 165;      /* the first twin a frame on: nearer the second over all floats */
+            mv_pair(&f[1], &f[0], 11, 3, 0x100, 9, sizeof s1, (uint8_t *)s1, &fr); mv_pair(&f[1], &f[0], 11, 3, 0x200, 9, sizeof s2, (uint8_t *)s2, &fr);
+            const uint8_t *pm = mv_pair(&f[0], &f[1], 12, 3, 0x300, 9, sizeof m1, (uint8_t *)m1, &fr);
+            ok = ok && pm && !memcmp(pm, s1, sizeof s1);
+        }
         free(f[0].e); free(f[0].d); free(f[1].e); free(f[1].d);
     }
     puts(ok ? "mv_match_test: ok" : "mv_match_test: FAILED");
