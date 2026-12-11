@@ -250,6 +250,7 @@ static struct {
     FsrConst k; uint32_t res_index; int fresh;    /* fresh: resources just made: clear them, reset */
     double prev_vp[16]; float prev_fwd[3], prev_pos[3]; int have_prev;
     double clip_to_prev[16], proj[16];             /* this frame's M (previous VP x inverse(VP)) and projection, both without jitter, row major for column vectors: frame generation's camera (nvn_vk_fg.c) */
+    Tex *run_at, *reader;      /* [issue 101] run_at: the target whose draw runs FSR, learnt last frame (NULL: the first reader); reader: this frame's first target that read the scene since its last scene draw */
     LONG64 frame, ran, depth_frame, cam_frame, ao_frame; LONG64 t_last;      /* ao_frame: the frame of the last AO pass (nvn_vk_ao.c) */
     Tex *depth; float c3[64]; int cam_jit;           /* cam_jit: the c3 kept this frame carries our jitter ([1][2] != 0: Halton(k, 3) - 0.5 never is) */
     VkImageView col_view, depth_view; VkImageLayout col_layout, depth_layout;
@@ -837,6 +838,7 @@ static void fsr_draw(VStage *fs) {
         VTex *vc = c->vk, *vd = d->vk;
         if (fsr_scene_fmt(vc) && (vd->aspect & VK_IMAGE_ASPECT_DEPTH_BIT) && vc->samples == 1 && vd->samples == 1) {      /* a draw of the scene (opaque or transparent) */
             if (F.depth_frame == F.frame && F.scene && c->b.width < F.scene->b.width) goto out;      /* a smaller scene of the same frame (half-size effects) */
+            if (c == F.scene) F.reader = NULL;      /* [issue 101] the scene goes on after that reader (another target of its size: a copy, not the scene) */
             F.depth = d; F.depth_frame = F.frame; F.scene = c;
             for (int k = 0; k < 2; k++) {          /* the camera: constant buffer 3 (Witch Time) or 4 (Bayonetta 2) of the vertex stage */
                 const Range *u = &R.ubo[0][k];
@@ -862,9 +864,15 @@ static void fsr_draw(VStage *fs) {
     if (!fsr) goto out;
     /* the first draw that reads the finished scene into another target: a smaller one (the bloom's first downsample) or the
      * window texture (the composite). A target of the scene's own size is left alone: a copy made in the middle of the scene. */
-    if (fs && c && !c->dead && F.ran != F.frame && F.scene && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame && !F.depth->dead && !F.scene->dead && c != F.scene &&
+    /* [issue 101] not every such reader is the end of the scene: a cutscene shot with depth of field reads it into a quarter-size
+     * target and blends the blur back, and the blended draws (hair) come after that. FSR run at that first reader left them
+     * without the jitter the depth they test against was drawn with (whole triangles of hair failed the test) and outside
+     * FSR's picture. So the target of the first reader that no scene draw followed is kept from the last frame (F.run_at:
+     * the bloom's downsample), and FSR waits for it; the window texture's draw always runs it. */
+    if (fs && c && !c->dead && (F.ran != F.frame || !F.reader) && F.scene && F.depth && F.depth_frame == F.frame && F.cam_frame == F.frame && !F.depth->dead && !F.scene->dead && c != F.scene &&
         (wintex_is(c) || c->b.width != F.scene->b.width || c->b.height != F.scene->b.height) && fsr_reads(fs, F.scene)) {
-        fsr_run(F.scene, F.depth, wintex_is(c));
+        if (!F.reader) F.reader = c;
+        if (F.ran != F.frame && (wintex_is(c) || !F.run_at || F.run_at->dead || c == F.run_at)) fsr_run(F.scene, F.depth, wintex_is(c));
         goto out;
     }
     /* upscaling: a target of the scene's size that reads FSR's picture goes to the picture's scale (before this draw's pass) */
@@ -1229,6 +1237,7 @@ static void fsr_present(void) {
         g_mvlog.draws = g_mvlog.blocks = g_mvlog.paired = g_mvlog.unnamed = g_mvlog.gone = g_mvlog.moved = g_mvlog.cb_draws = g_mvlog.ssbo_draws = g_mvlog.replayed = 0;
     }
     dlss_present(); fsr4_present(); xess_present();
+    F.run_at = F.reader; F.reader = NULL;          /* [issue 101] where the scene ended this frame */
     if (F.depth_frame == F.frame && F.cam_frame == F.frame && F.ran != F.frame && fsr_want()) F.skipped++;
     if (F.ran == F.frame && fsr_want()) {         /* [issue 42] the next frame's jitter: AMD's Halton(2, 3) sequence (ffxFsr3UpscalerGetJitterOffset), in pixels of the scene's image */
         int k = (int)(F.jit_n++ % (uint32_t)(game_fsr_phases > 0 ? game_fsr_phases : 8)) + 1;
