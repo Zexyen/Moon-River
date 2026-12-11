@@ -57,6 +57,9 @@
 # f_710003a050) adds k x -0.65 to the gauge (+0xa4ec per player) while the state at +0xa504 is 2, k a constant of the
 # running action (1.0 for most), until it meets the floor at +0xa4f4: per pass, so twice as fast at 120 fps.
 7100d91b30 L_7100d91ec0 fs    magic gauge +0xa4ec: the Umbran Climax drain (k x -0.65 per pass)
+# issue #98: the same gauge while Pulley's Butterfly or the Infernal Communicator is out. f_7100d90cc0 (once per pass
+# from f_710003a050) takes a constant from the table at 0x71014f36e8 off it: 6.25 a second at 60 fps, 25 at 240.
+7100d90cc0 L_7100d90da8 fsop v1 x9 magic gauge +0xa4ec: the drain of the summoned butterflies / little devils
 
 # finding 139: timers that count once per pass, but only for a while after an event (a hit, a press, a state change);
 # the census filed them as "contradicted" or never ran them (the review of its sites, notes/fps-research.md section 13)
@@ -65,6 +68,11 @@
 7100027754 L_71000286a4 int  +0xee88 window after the action button is let go (30 while it is held)
 7100027754 L_7100027c7c int  +0x10240 input lock (5)
 7100027754 L_7100027e80 int  +0xffe8 hold-off of the TensionMax effect (30)
+# issue #98: Pulley's Butterfly and the Infernal Communicator are summoned by Punch + Kick. Each press loads its own
+# counter with 10 (f_710005e79c) and the summon starts only while both are above 0: 10 passes are 42 ms at 240 fps, less
+# than the game takes to ask, so the two buttons did nothing there.
+7100027754 L_7100027e54 int  +0x10298 window after Punch is pressed (10)
+7100027754 L_7100027e68 int  +0x1029c window after Kick is pressed (10)
 71000579d0 L_7100057a20 int  direction array entry 1 (+0x4e44, 22 after a push; six entries since finding 114)
 71000579d0 L_7100057ac8 int  direction array entry 7 (+0x4e5c)
 71000579d0 L_7100057dd8 int  +0x4e8c reset of the push repeat count (60)
