@@ -17,7 +17,8 @@
  *    image; its alpha is the bloom's mask and stays).
  * The scene is display-referred (the composite's LUT is identity in the frames read), so the visibility multiplies the
  * stored values as XeGTAO's vis^2.2 would the light; vis^1.5 makes it read at a normal viewing distance (tuned by eye,
- * Chapter IX). Radius 1 m (the game's units are metres: Bayonetta is ~1.9 tall).
+ * Chapter IX). Radius 1 m by default (the game's units are metres: Bayonetta is ~1.9 tall); ambient_occlusion_strength and
+ * _radius (graphics.ini, F1) scale it live. Thickness 3 (gen): no dark halo on the ground or a wall behind a character.
  * MR_AO = 0 | 1 | show (the AO term as the picture) | alt (on and off every 30 frames, an A/B in one run) wins over the option. */
 
 static struct { int ok; VkDescriptorSetLayout dl[3]; VkPipelineLayout pl[3]; VkPipeline pipe[3]; FImg img, img2; LONG64 runs, skipped; } A;      /* ok: 0 not made, 1 ready, -1 failed */
@@ -30,10 +31,11 @@ static int ao_want(void) {                         /* 0 off, 1 on, 2 the AO term
 }
 
 /* push constants of both passes: pj = P00, P11, P02, P12; ab = A, B, the half size's divisor, the noise's turn;
- * sz = the scene's w, h, the AO image's w, h; k = radius (m), falloff (m), largest radius (scene pixels), mode */
+ * sz = the scene's w, h, the AO image's w, h; k = radius (m), falloff (m), largest radius (scene pixels), mode;
+ * x = strength (0..1, ambient_occlusion_strength), the thickness factor (below), unused */
 #define AO_HEAD \
     "#version 450\n#extension GL_EXT_samplerless_texture_functions : require\nlayout(local_size_x = 8, local_size_y = 8) in;\n" \
-    "layout(push_constant) uniform PC { vec4 pj; vec4 ab; vec4 sz; vec4 k; } pc;\n" \
+    "layout(push_constant) uniform PC { vec4 pj; vec4 ab; vec4 sz; vec4 k; vec4 x; } pc;\n" \
     "layout(set = 0, binding = 0) uniform texture2D depth_tex;\n" \
     "float lin(ivec2 f) { f = clamp(f, ivec2(0), ivec2(pc.sz.xy) - 1); return pc.ab.y / min(texelFetch(depth_tex, f, 0).r + pc.ab.x, -1e-7); }\n"
 static const char k_ao_gen[] = AO_HEAD
@@ -81,9 +83,10 @@ static const char k_ao_gen[] = AO_HEAD
     "      ivec2 off = ivec2(round(max(t * rpx, float(dv)) * o));\n"
     "      vec3 s0 = tap(f + off) - c, s1 = tap(f - off) - c;\n"
     "      float d0 = length(s0), d1 = length(s1);\n"
+    "      float t0 = length(vec3(s0.xy, s0.z * pc.x.y)), t1 = length(vec3(s1.xy, s1.z * pc.x.y));\n"      /* thickness (XeGTAO's thin-occluder term): a step towards or away from the eye counts x.y times, so a character in front of a wall or the ground falls off before it shades it (the halo) */
     "      float c0 = dot(s0 / max(d0, 1e-6), V), c1 = dot(s1 / max(d1, 1e-6), V);\n"
-    "      h0 = max(h0, mix(lo0, c0, clamp(d0 * fmul + fadd, 0.0, 1.0)));\n"
-    "      h1 = max(h1, mix(lo1, c1, clamp(d1 * fmul + fadd, 0.0, 1.0)));\n"
+    "      h0 = max(h0, mix(lo0, c0, clamp(t0 * fmul + fadd, 0.0, 1.0)));\n"
+    "      h1 = max(h1, mix(lo1, c1, clamp(t1 * fmul + fadd, 0.0, 1.0)));\n"
     "    }\n"
     "    float a1 = facos(h0), a0 = -facos(h1);\n"
     "    float i0 = (cn + 2.0 * a0 * sin(ang) - cos(2.0 * a0 - ang)) * 0.25;\n"
@@ -134,7 +137,7 @@ static const char k_ao_apply[] = AO_HEAD AO_W
     "      sum += w * s.x; ws += w;\n"
     "    }\n"
     "    float vis = sum / ws;\n"
-    "    m = mix(1.0, pow(vis, 1.5), 1.0 - smoothstep(60.0, 100.0, L));\n"
+    "    m = mix(1.0, pow(vis, 1.5), pc.x.x * (1.0 - smoothstep(60.0, 100.0, L)));\n"
     "  }\n"
     "  if (pc.k.w > 1.5) { imageStore(scene, p, vec4(vec3(m), imageLoad(scene, p).a)); return; }\n"
     "  if (m > 0.999) return;\n"
@@ -154,7 +157,7 @@ static int ao_setup(void) {
         VkDescriptorSetLayoutCreateInfo li = {VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
         li.flags = VK_DESCRIPTOR_SET_LAYOUT_CREATE_PUSH_DESCRIPTOR_BIT_KHR; li.bindingCount = (uint32_t)nb; li.pBindings = lb;
         VKC(vkCreateDescriptorSetLayout(V.device, &li, NULL, &A.dl[p]));
-        VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 64};
+        VkPushConstantRange pr = {VK_SHADER_STAGE_COMPUTE_BIT, 0, 80};
         VkPipelineLayoutCreateInfo pli = {VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
         pli.setLayoutCount = 1; pli.pSetLayouts = &A.dl[p]; pli.pushConstantRangeCount = 1; pli.pPushConstantRanges = &pr;
         VKC(vkCreatePipelineLayout(V.device, &pli, NULL, &A.pl[p]));
@@ -180,7 +183,7 @@ static void ao_dispatch(int p, int n, const VkImageView *view, const VkImageLayo
     }
     vkCmdBindPipeline(R.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, A.pipe[p]);
     vkCmdPushDescriptorSetKHR(R.cmd, VK_PIPELINE_BIND_POINT_COMPUTE, A.pl[p], 0, (uint32_t)n, w);
-    vkCmdPushConstants(R.cmd, A.pl[p], VK_SHADER_STAGE_COMPUTE_BIT, 0, 64, pc);
+    vkCmdPushConstants(R.cmd, A.pl[p], VK_SHADER_STAGE_COMPUTE_BIT, 0, 80, pc);
     ckpt(3, NULL, NULL, NULL);
     vkCmdDispatch(R.cmd, gx, gy, 1);
     ckpt(2, NULL, NULL, NULL);
@@ -219,8 +222,11 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
     vt_layout(vc, VK_IMAGE_LAYOUT_GENERAL);
     fsr_barrier(VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,      /* the scene already in GENERAL (no layout change, no barrier); last frame's read of the AO image */
                 VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT | VK_ACCESS_SHADER_READ_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
-    float pc[16] = {q[16], q[21], q[18], q[22],  q[26], q[27], (float)div, (float)(fsr_want() ? F.frame & 3 : 0),  (float)w, (float)h, (float)hw, (float)hh,
-                    1.0f, 0.6f, 0.08f * (float)h, (float)mode};      /* radius 1 m, falloff over its last 0.6 m, at most 8 % of the picture's height */
+    const GfxOptions *o = gfx_options();
+    float rad = o->ao_radius > 0.0f ? o->ao_radius : 1.0f;
+    float pc[20] = {q[16], q[21], q[18], q[22],  q[26], q[27], (float)div, (float)(fsr_want() ? F.frame & 3 : 0),  (float)w, (float)h, (float)hw, (float)hh,
+                    rad, 0.6f * rad, 0.08f * (float)h, (float)mode,      /* the radius (1 m by default), falloff over its last 60 %, at most 8 % of the picture's height */
+                    o->ao_strength, 3.0f, 0.0f, 0.0f};      /* thickness 3: Chapter VIII's cutscene, the ground around the characters' feet (1, none: a dark blot a metre wide) */
     {   VkImageView v[2] = {dview, A.img.all}; VkImageLayout l[2] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL}; VkDescriptorType t[2] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
         ao_dispatch(0, 2, v, l, t, pc, (uint32_t)(hw + 7) / 8, (uint32_t)(hh + 7) / 8); }
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);

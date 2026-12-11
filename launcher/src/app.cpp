@@ -134,6 +134,8 @@ const std::vector<SettingDef>& setting_defs()
 			{{"1", "1x (Native)"}, {"2", "2x (High)"}, {"4", "4x (Ultra)"}}, 1, "1"},
 		{"deband", "Debanding", "Smooths the color bands of dark skies, fog and glows.", {{"on", "On"}, {"off", "Off"}}, 1},
 		{"ambient_occlusion", "Ambient occlusion", "Soft shadows where surfaces meet. Costs some GPU time.", {{"off", "Off"}, {"on", "On"}}, 1},
+		{"ambient_occlusion_strength", "AO strength", "How dark the ambient occlusion gets; lower is subtler.", {{"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}}, 1, "75"},
+		{"ambient_occlusion_radius", "AO radius", "How far the ambient occlusion reaches.", {{"0.25", "0.25 m"}, {"0.5", "0.5 m"}, {"1", "1 m"}, {"2", "2 m"}}, 1, "1"},
 		{"hdr", "HDR", "Auto follows the desktop.", {{"auto", "Auto"}, {"off", "Off"}, {"on", "On"}}, 1},
 		{"hdr_format", "HDR format", "HDR10 (10-bit PQ) or scRGB (16-bit linear float).", {{"hdr10", "HDR10"}, {"scrgb", "scRGB"}}, 1},
 		{"hdr_paper_white", "HDR white", "The game's white with HDR on; Auto follows the desktop.",

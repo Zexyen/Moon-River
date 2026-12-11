@@ -175,6 +175,15 @@ static const char *const k_default_ini =
 ";   the game has none of its own. Costs some GPU time. off: the picture as the game draws it. Applies while the game runs.\r\n"
 "ambient_occlusion = off\r\n"
 "\r\n"
+"; ambient_occlusion_strength = 25 | 50 | 75 | 100      (percent)\r\n"
+";   how dark the ambient occlusion gets: 100 is the full effect, lower is subtler. Applies while the game runs.\r\n"
+"ambient_occlusion_strength = 75\r\n"
+"\r\n"
+"; ambient_occlusion_radius = 0.25 | 0.5 | 1 | 2      (metres)\r\n"
+";   how far the ambient occlusion reaches: small keeps it to creases and contact shadows, large also darkens wide\r\n"
+";   corners and the ground around characters. Applies while the game runs.\r\n"
+"ambient_occlusion_radius = 1\r\n"
+"\r\n"
 "; upscaler = off | fsr3 | fsr3_quality | fsr3_balanced | fsr3_performance | fsr3_ultra_performance      (Vulkan; experimental)\r\n"
 ";   fsr3: AMD FSR 3.1 as anti-aliasing at the internal resolution: jagged edges, shimmer and the screen-door of fading\r\n"
 ";   objects are smoothed over frames.\r\n"
@@ -324,7 +333,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     memset(o, 0, sizeof *o);
     o->bc7_textures = 1;                       /* #54: a graphics.ini from before the key */
     o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (profile = low and MR_TEXTURE_LOD_BIAS still change them) */
-    o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
+    o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->ao_strength = 0.75f; o->ao_radius = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     opt_path(o->path);
     if (!arg && !getenv("MR_GRAPHICS_CONFIG") && !getenv("MR_CONFIG")) gfx_ini_refresh(o->path);      /* [moonriver] a test's file stays as it is */
     FILE *f = fopen(o->path, "rb");
@@ -362,6 +371,8 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "film_grain")) o->no_film_grain = !_stricmp(val, "off");      /* [moonriver] issue 86 */
         else if (!_stricmp(key, "deband")) o->no_deband = !_stricmp(val, "off");      /* [moonriver] issue #74 */
         else if (!_stricmp(key, "ambient_occlusion")) o->ambient_occlusion = !_stricmp(val, "on");      /* [moonriver] issue #90 */
+        else if (!_stricmp(key, "ambient_occlusion_strength")) { float v = (float)atof(val) / 100.0f; o->ao_strength = !(v >= 0.0f) ? 0.0f : v > 1.0f ? 1.0f : v; }      /* !(>=): a NaN too */
+        else if (!_stricmp(key, "ambient_occlusion_radius")) { float v = (float)atof(val); o->ao_radius = !(v >= 0.1f) ? 0.1f : v > 4.0f ? 4.0f : v; }
         else if (!_stricmp(key, "upscaler")) o->upscaler = upscaler_of(val);      /* [moonriver] issue 118 */
         else if (!_stricmp(key, "sharpness")) { float v = (float)atof(val) / 100.0f; o->sharpness = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
         else if (!_stricmp(key, "frame_generation_hud")) o->frame_gen_no_hud = !_stricmp(val, "off");
@@ -503,8 +514,8 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
-    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s\n",      /* [issue 42] a log without them could not say what was set */
-           k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off", o->ambient_occlusion ? "on" : "off");
+    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s (strength %.0f, radius %.2f)\n",      /* [issue 42] a log without them could not say what was set */
+           k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off", o->ambient_occlusion ? "on" : "off", o->ao_strength * 100.0f, o->ao_radius);
     if (o->scale != 1.0f && o->renderer) printf("graphics options: resolution_scale=%.2f is ignored by the OpenGL renderer (Vulkan only)\n", o->scale);
     if (o->scale != 1.0f && (o->scale < 0.25f || o->scale > 3.0f)) printf("graphics options: resolution_scale=%.2f is outside 0.25 .. 3.0: the nearest of the two is used\n", o->scale);      /* PR #8 (stephenjayakar): above 1.0 allowed (nvn_vk_draw.c RS_MAX = 2.0) */
     fflush(stdout);
@@ -675,7 +686,7 @@ int gfx_option_set(const char *key, const char *val) {
     g_opt.overlay = t.overlay; g_opt.volume = t.volume;
     g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
     g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.no_deband = t.no_deband; g_opt.upscaler = t.upscaler;
-    g_opt.ambient_occlusion = t.ambient_occlusion;
+    g_opt.ambient_occlusion = t.ambient_occlusion; g_opt.ao_strength = t.ao_strength; g_opt.ao_radius = t.ao_radius;
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
     g_opt.frame_gen_kind = t.frame_gen_kind; g_opt.frame_gen_no_hud = t.frame_gen_no_hud;
     g_opt.hdr = t.hdr; g_opt.hdr_scrgb = t.hdr_scrgb; g_opt.hdr_paper_white = t.hdr_paper_white; g_opt.hdr_peak = t.hdr_peak; g_opt.hdr_srgb = t.hdr_srgb;      /* [moonriver] nvn_vk_draw.c reads them at every present (a new hdr_format: a new swapchain there) */
