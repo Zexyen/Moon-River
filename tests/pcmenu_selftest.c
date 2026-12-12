@@ -201,6 +201,14 @@ int main(int argc, char **argv) {
     assert(aor >= 0 && row_count(aor) == 2 && gfx_options()->ambient_occlusion == 0 && !row_restart(aor));
     change(aor, 1, 0); assert(gfx_options()->ambient_occlusion == 1 && !row_restart(aor) && gfx_ini_get("ambient_occlusion", buf, sizeof buf) && !strcmp(buf, "on"));
     set_value(aor, 0); assert(gfx_options()->ambient_occlusion == 0);
+    int aos = row_of("ambient_occlusion_strength"), aorr = row_of("ambient_occlusion_radius");      /* its strength and radius: live, the file's defaults 75 % and 1 m */
+    assert(aos >= 0 && row_count(aos) == 4 && gfx_options()->ao_strength == 0.75f && !strcmp(k_rows[aos].val[g_cur[aos]], "75") && !row_restart(aos));
+    assert(aorr >= 0 && row_count(aorr) == 4 && gfx_options()->ao_radius == 1.0f && !strcmp(k_rows[aorr].val[g_cur[aorr]], "1") && !row_restart(aorr));
+    change(aos, 1, 0); assert(gfx_options()->ao_strength == 1.0f && gfx_ini_get("ambient_occlusion_strength", buf, sizeof buf) && !strcmp(buf, "100"));
+    set_value(aorr, 1); assert(gfx_options()->ao_radius == 0.5f);
+    set_value(aos, 2); set_value(aorr, 2); assert(gfx_options()->ao_strength == 0.75f && gfx_options()->ao_radius == 1.0f);
+    assert(gfx_option_set("ambient_occlusion_strength", "nan") && gfx_options()->ao_strength == 0.0f && gfx_option_set("ambient_occlusion_radius", "nan") && gfx_options()->ao_radius == 0.1f);      /* a hand-typed nan stays in range */
+    set_value(aos, 2); set_value(aorr, 2);
     /* hud_area: live toggle between Centered (16:9) and Full screen */
     int hdr_row = row_of("hud_area");
     assert(hdr_row >= 0 && !strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "screen") && gfx_options()->hud_centre == 0 && !row_restart(hdr_row));
