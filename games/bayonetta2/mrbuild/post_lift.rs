@@ -55,6 +55,7 @@ void recomps_rebind_pad(Ctx *c);
 void recomps_rebind_action(Ctx *c, int for_p1);
 void recomps_rebind_guide_entry(Ctx *c);
 void recomps_rebind_combo_id(Ctx *c);
+void recomps_mouse_cam(Ctx *c, int site);
 "#;
 
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
@@ -1130,6 +1131,17 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         ls[i] = patch_rebind_line(lab, body, hook, after, &ls[i])?;
         nrebind += 1;
     }
+    for &(fn_hex, lab, body, hook, after) in MOUSE_CAM_SITES {
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        let (lo, hi) = func_range(ls, fn_hex)?;
+        let pfx = format!("L_{}:", lab);
+        let i = (lo..hi)
+            .find(|&k| ls[k].starts_with(&pfx))
+            .ok_or_else(|| format!("post_lift: mouse_cam site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
+        ls[i] = patch_hook_line(lab, body, hook, after, "mouse_cam", &ls[i])?;
+    }
 
     // Write modified c_*.c files
     for (fname, lines) in &modified {
@@ -1146,7 +1158,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
     }
 
     log(format!(
-        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites)",
+        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites)",
         modified.len(),
         nticks,
         nrl,
@@ -1156,6 +1168,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         nswap,
         nach,
         nrebind,
+        MOUSE_CAM_SITES.len(),
     ));
     Ok(())
 }
@@ -1218,9 +1231,15 @@ const REBIND_SITES: &[(&str, &str, &str, &str, bool)] = &[
 ];
 
 fn patch_rebind_line(lab: &str, body: &str, hook: &str, after: bool, old: &str) -> Result<String, String> {
-    let err = || format!("post_lift: unexpected rebind line at L_{}: {}", lab, old);
+    patch_hook_line(lab, body, hook, after, "rebind", old)
+}
+
+/// a host call put before or after one lifted statement, marked `/* [tag] */`; a line already patched is kept
+fn patch_hook_line(lab: &str, body: &str, hook: &str, after: bool, tag: &str, old: &str) -> Result<String, String> {
+    let err = || format!("post_lift: unexpected {} line at L_{}: {}", tag, lab, old);
+    let mark = format!("   /* [{}] */", tag);
     let rest = old.strip_prefix(&format!("L_{}: ", lab)).ok_or_else(err)?;
-    let stmt = match rest.strip_suffix("   /* [rebind] */") {
+    let stmt = match rest.strip_suffix(mark.as_str()) {
         Some(r) if after => r.strip_suffix(&format!(" {}", hook)).ok_or_else(err)?,
         Some(r) => r.strip_prefix(&format!("{} ", hook)).ok_or_else(err)?,
         None => rest,
@@ -1230,11 +1249,31 @@ fn patch_rebind_line(lab: &str, body: &str, hook: &str, after: bool, old: &str) 
         return Err(err());
     }
     Ok(if after {
-        format!("L_{}: {} {}   /* [rebind] */", lab, stmt, hook)
+        format!("L_{}: {} {}{}", lab, stmt, hook, mark)
     } else {
-        format!("L_{}: {} {}   /* [rebind] */", lab, hook, stmt)
+        format!("L_{}: {} {}{}", lab, hook, stmt, mark)
     })
 }
+
+/// The mouse camera (after Witch Time #405, game_shim_eh.c recomps_mouse_cam): f_710093c13c turns the gameplay camera by a stick
+/// (x19 the camera, x20 its copy of the right or the left stick). 0x710093c25c: the frame's pitch (s5) and yaw (s1) from the
+/// stick, where the mouse's angle is added; 0x710093c308: the "stick in use" test (s2 its x), where a moving mouse counts.
+const MOUSE_CAM_SITES: &[(&str, &str, &str, &str, bool)] = &[
+    (
+        "710093c13c",
+        "710093c25c",
+        "{  uint64_t a = c->x[19] + 3440ULL; wrv(a, &c->v[5], 4);  }",
+        "recomps_mouse_cam(c, 1);",
+        false,
+    ),
+    (
+        "710093c13c",
+        "710093c308",
+        "fcmp_f(&fl, (double)c->v[2].f[0], (double)c->v[1].f[0]);",
+        "recomps_mouse_cam(c, 0);",
+        false,
+    ),
+];
 
 /// Live achievement evaluation sites (after save_obj state mutations):
 ///   - f_7100d943b4: chapter record clear / Play History commit (writes slot + 68 = 3)
@@ -1732,6 +1771,15 @@ mod tests {
             assert_eq!(patch_rebind_line(lab, body, hook, after, &out).unwrap(), out);
         }
         assert!(patch_rebind_line("7100bd1b14", "expected;", "hook();", false, "L_7100bd1b14: wrong;").is_err());
+    }
+
+    #[test]
+    fn mouse_cam_patch_sites_and_idempotent() {
+        for &(_, lab, body, hook, after) in MOUSE_CAM_SITES {
+            let out = patch_hook_line(lab, body, hook, after, "mouse_cam", &format!("L_{}: {}", lab, body)).unwrap();
+            assert_eq!(out, format!("L_{}: {} {}   /* [mouse_cam] */", lab, hook, body));
+            assert_eq!(patch_hook_line(lab, body, hook, after, "mouse_cam", &out).unwrap(), out);
+        }
     }
 
     /// the lifter's text with the flags in the function's locals (MRBUILD_NZCV_LOCAL, the default)

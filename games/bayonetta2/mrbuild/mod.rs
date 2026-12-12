@@ -25,6 +25,8 @@ pub const EXPORTS: &[&str] = &[
     "game_rebind_on",
     "game_control_type",
     "game_mouse_spin",
+    "game_mouse_cam",
+    "game_mouse_cam_live",
 ];
 
 // ---- Bayonetta 2 version 1.2 (update v131072)
