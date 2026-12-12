@@ -766,8 +766,9 @@ static void prompts_sync_ring(int want_letter) {
  *   [3] id=3  A       (0x1760995e = btn_002, gameplay/explicit A - left untouched)
  *
  * A few in-game Yes/No & notice dialogs (f_71007c649c for Muspelheim / Gates of Hell teleporters,
- * f_7100b7a29c & f_7100b7a624 for the Chapter 1 telephone) hardcoded Pro A/B bits instead of reading
- * 0x71018e4810/14; games/bayonetta2/mrbuild/post_lift.rs patches those checks to use both masks. */
+ * f_7100b7a29c & f_7100b7a624 for the Chapter 1 telephone) and the pause book's Combo List Back (f_7100b40a74)
+ * hardcoded Pro A/B bits instead of reading 0x71018e4810/14; games/bayonetta2/mrbuild/post_lift.rs patches those
+ * checks to use the masks. */
 #define B2_PAD_A        0x10u
 #define B2_PAD_B        0x20u
 #define B2_PIC_A        0x1760995eu   /* crc32("btn_002") & 0x7fffffff */

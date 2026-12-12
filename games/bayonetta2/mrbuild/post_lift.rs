@@ -1086,6 +1086,20 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         ls[i] = patch_swap_confirm_line(lab, bit, cmp_op, mask_addr, &ls[i])?;
         nswap += 1;
     }
+    {
+        // Combo List (pause book): Back was a fixed Pro B, while Turn ON/OFF reads the confirm mask
+        let (fn_hex, lab) = SWAP_COMBO_BACK_SITE;
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        let (lo, hi) = func_range(ls, fn_hex)?;
+        let pfx = format!("L_{}:", lab);
+        let i = (lo..hi)
+            .find(|&k| ls[k].starts_with(&pfx))
+            .ok_or_else(|| format!("post_lift: swap_confirm site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
+        ls[i] = patch_swap_combo_back_line(&ls[i])?;
+        nswap += 1;
+    }
 
     // ---- 6. Recomp Achievements live unlock hooks ----
     let mut nach = 0usize;
@@ -1275,6 +1289,22 @@ fn patch_swap_confirm_line(
         return Err(format!("post_lift: unexpected swap_confirm branch at L_{}: {}", lab, old));
     }
     Ok(format!("{}{}   /* [swap_confirm] */", patched_pfx, goto_stmt))
+}
+
+/// f_7100b40a74 (pause book), Combo List: `pressed & 0x60` closes the list (Pro B = Back, Pro X = the Combo List
+/// button) before the Turn ON/OFF check, which reads the confirm mask. With swap_confirm that mask is Pro B too, so
+/// the bottom button only went back and nothing toggled (issue #104). Back now reads the cancel mask; X stays.
+const SWAP_COMBO_BACK_SITE: (&str, &str) = ("7100b40a74", "7100b40cf0");
+const SWAP_COMBO_BACK_OLD: &str = "L_7100b40cf0: c->x[10] = (uint32_t)((uint32_t)c->x[9] & 0x60ULL);";
+const SWAP_COMBO_BACK_NEW: &str =
+    "L_7100b40cf0: c->x[10] = (uint32_t)((uint32_t)c->x[9] & (0x40ULL | rd32(0x71018e4814ULL)));   /* [swap_confirm] */";
+
+fn patch_swap_combo_back_line(old: &str) -> Result<String, String> {
+    if old == SWAP_COMBO_BACK_OLD || old == SWAP_COMBO_BACK_NEW {
+        Ok(SWAP_COMBO_BACK_NEW.to_string())
+    } else {
+        Err(format!("post_lift: unexpected swap_confirm line at L_{}: {}", SWAP_COMBO_BACK_SITE.1, old))
+    }
 }
 
 const UW_WIDTH_LAB: &str = "7100dc1e40";
@@ -1496,6 +1526,14 @@ mod tests {
             assert_eq!(out, *expected);
             assert_eq!(patch_swap_confirm_line(lab, *bit, cmp_op, *mask_addr, &out).unwrap(), out);
         }
+    }
+
+    #[test]
+    fn swap_combo_back_patch_idempotent_and_strict() {
+        let out = patch_swap_combo_back_line(SWAP_COMBO_BACK_OLD).unwrap();
+        assert_eq!(out, SWAP_COMBO_BACK_NEW);
+        assert_eq!(patch_swap_combo_back_line(&out).unwrap(), out);
+        assert!(patch_swap_combo_back_line("L_7100b40cf0: c->x[10] = (uint32_t)((uint32_t)c->x[9] & 0x20ULL);").is_err());
     }
 
     #[test]
