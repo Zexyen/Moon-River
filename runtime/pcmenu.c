@@ -202,9 +202,9 @@ static const Row k_rows[] = {
     /* ---- Page 2: Keyboard & mouse ---- */
     {"kb_reset", "Reset to defaults", "Restores all keyboard keys, mouse buttons and mouse camera settings to defaults. Press again to confirm.", NULL, "reset", A_KB_RESET, 0,
      {"reset"}, {"Reset"}, 0},
-    {"mouse_camera", "Mouse camera", "Move the camera with the mouse while the game window is active. Esc or Alt+Tab releases the cursor.", NULL, "on", A_MOUSE_CAM, 0,
-     {"off", "on"}, {"Off", "On"}, 0},
-    {"mouse_sensitivity", "Mouse sensitivity", "How fast moving the mouse turns the camera. 1.0\xC3\x97 reaches full turn speed at 1200 counts a second.", NULL, "1.0", A_MOUSE_SENS, 0,
+    {"mouse_camera", "Mouse camera", "Move the camera with the mouse while the game window is active. Esc or Alt+Tab releases the cursor. Right stick: as a stick, with its dead zone and top speed.", NULL, "on", A_MOUSE_CAM, 0,
+     {"off", "stick", "on"}, {"Off", "Right stick", "On"}, 0},
+    {"mouse_sensitivity", "Mouse sensitivity", "How far moving the mouse turns the camera. 1.0\xC3\x97 is about 0.06 degrees a count.", NULL, "1.0", A_MOUSE_SENS, 0,
      {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0"},
      {"0.25\xC3\x97", "0.5\xC3\x97", "0.75\xC3\x97", "1.0\xC3\x97", "1.25\xC3\x97", "1.5\xC3\x97", "2.0\xC3\x97", "2.5\xC3\x97", "3.0\xC3\x97"}, 0},
     {"mouse_invert_y", "Invert mouse Y", "Invert vertical mouse camera look (moving the mouse up tilts the camera down).", NULL, "off", A_MOUSE_INV, 0,
@@ -310,7 +310,7 @@ static void kb_sync(int snapshot) {
             g_cur[i] = g_kb[k_rows[i].slot];
             if (snapshot) g_start[i] = g_kb_start[k_rows[i].slot];
         } else if (a == A_MOUSE_CAM) {
-            g_cur[i] = cam ? 1 : 0;
+            g_cur[i] = cam == 2 ? 1 : cam ? 2 : 0;
             if (snapshot) g_start[i] = g_cur[i];
         } else if (a == A_MOUSE_INV) {
             g_cur[i] = inv ? 1 : 0;

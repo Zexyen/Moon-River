@@ -23,7 +23,7 @@ int display_mouse_wheel_take(void) { return 0; }
 static int g_mcam = 1, g_minv = 0, g_mspin = 1;
 static float g_msens = 1.0f;
 int nnpad_mouse_cfg(float *s, int *i) { if (s) *s = g_msens; if (i) *i = g_minv; return g_mcam; }
-int nnpad_mouse_cam_set(const char *val) { g_mcam = !strcmp(val, "on"); return 1; }
+int nnpad_mouse_cam_set(const char *val) { g_mcam = !strcmp(val, "stick") ? 2 : !strcmp(val, "on"); return 1; }
 int nnpad_mouse_sens_set(const char *val) { g_msens = (float)atof(val); return 1; }
 int nnpad_mouse_inv_set(const char *val) { g_minv = !strcmp(val, "on"); return 1; }
 int nnpad_mouse_spin(void) { return g_mspin; }
@@ -72,7 +72,7 @@ int nnpad_kb_set(int idx, int vk) {
     return 1;
 }
 int nnpad_kb_is_default(void) {
-    if (!g_mcam || g_minv || !g_mspin || fabsf(g_msens - 1.0f) >= 0.01f) return 0;
+    if (g_mcam != 1 || g_minv || g_mspin != 1 || fabsf(g_msens - 1.0f) >= 0.01f) return 0;
     for (int i = 0; i < 25; i++) if (g_tkb[i] != g_tkb_def[i]) return 0;
     return 1;
 }
@@ -325,7 +325,7 @@ int main(int argc, char **argv) {
         change(msens, 1, 0); assert(fabsf(g_msens - 1.25f) < 0.01f && !nnpad_kb_is_default());
         change(minv, 1, 0); assert(g_minv == 1);
         change(mspin, -1, 0); assert(g_mspin == 0);
-        change(mcam, -1, 0); assert(g_mcam == 0);
+        assert(g_cur[mcam] == 2); change(mcam, -1, 0); assert(g_mcam == 2 && g_cur[mcam] == 1); change(mcam, -1, 0); assert(g_mcam == 0);      /* Witch Time #405: off, right stick, on */
         /* Capture Mouse 2 on Dodge Primary -> swaps with Kick/Confirm Primary (Mouse 2 <-> LShift) while preserving Kick/Confirm Secondary (Enter)! */
         AcquireSRWLockExclusive(&g_lock);
         g_sel = dodge; g_kb_col = 0; activate(dodge, 1); g_ver++;
