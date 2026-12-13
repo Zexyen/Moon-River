@@ -315,7 +315,7 @@ fn find_reloads(lines: &[String]) -> Vec<(usize, u32, u32)> {
     let mut fstart = 0usize;
     for i in 0..lines.len() {
         let l = &lines[i];
-        if l.starts_with("void f_") || l.starts_with("static void f_") {
+        if (l.starts_with("void f_") || l.starts_with("static void f_")) && l.contains('{') {
             fstart = i;
         }
         let Some((va, _vb, vs)) = match_fsub(l) else { continue };
@@ -378,7 +378,7 @@ fn func_range(lines: &[String], fn_hex: &str) -> Result<(usize, usize), String> 
     let pat = format!("void f_{}(", fn_hex);
     let start = lines
         .iter()
-        .position(|l| l.starts_with(&pat))
+        .position(|l| l.starts_with(&pat) && l.contains('{'))
         .ok_or_else(|| format!("post_lift: function f_{} not found", fn_hex))?;
     let end = (start..lines.len())
         .find(|&i| lines[i].starts_with('}'))
@@ -782,7 +782,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         let lines: Vec<String> = text.split('\n').map(|s| s.trim_end_matches('\r').to_string()).collect();
         for l in &lines {
             if let Some(rest) = l.strip_prefix("void f_") {
-                if let Some(p) = rest.find("(Ctx *c)") {
+                if let Some(p) = rest.find("(Ctx *c) {") {
                     fn_to_file.insert(rest[..p].to_string(), fname.clone());
                 }
             } else if let Some(lab) = label_of(l) {
@@ -1143,8 +1143,17 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         ls[i] = patch_hook_line(lab, body, hook, after, "mouse_cam", &ls[i])?;
     }
 
-    // Write modified c_*.c files
-    for (fname, lines) in &modified {
+    // Write modified c_*.c files (c_*.c uses per-file minimal declarations instead of funcs.h,
+    // so declare the post_lift runtime helpers directly in every modified file)
+    for (fname, lines) in &mut modified {
+        if !lines.iter().any(|l| l.contains("/* [bayonetta2 post_lift]")) {
+            let pos = lines
+                .iter()
+                .position(|l| l == "#include \"rt_ext.h\"")
+                .map(|i| i + 1)
+                .unwrap_or(0);
+            lines.insert(pos, FUNCS_H_PROTOS.trim_end().to_string());
+        }
         let out = lines.join("\n");
         fs::write(gen_dir.join(fname), out).map_err(|e| format!("{}: {}", fname, e))?;
     }
@@ -1851,5 +1860,27 @@ mod tests {
         assert!(patch_int(&mut pk, 0, 15, 0x7100027e68).is_err());
         pk[14] = "L_7100027e64: c->x[9] = (uint32_t)(((uint32_t)c->x[9] & ~0xffffULL) | 0x2a0ULL);".to_string();
         assert!(patch_int(&mut pk, 0, 15, 0x7100027e68).is_err());
+    }
+
+    #[test]
+    fn func_range_skips_forward_declarations() {
+        let lines: Vec<String> = vec![
+            "#include \"runtime.h\"",
+            "#include \"rt_ext.h\"",
+            "void f_7100c8fa98(Ctx *c);",
+            "",
+            "void f_7100c8fa00(Ctx *c) {",
+            "  f_7100c8fa98(c);",
+            "}",
+            "",
+            "void f_7100c8fa98(Ctx *c) {",
+            "  c->fn = 0x7100c8fa98ULL;",
+            "  return;",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        assert_eq!(func_range(&lines, "7100c8fa98").unwrap(), (8, 11));
     }
 }
