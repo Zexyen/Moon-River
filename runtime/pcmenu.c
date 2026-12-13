@@ -158,6 +158,8 @@ static const Row k_rows[] = {
      {"16:9", "auto"}, {"16:9", "Auto"}, 0},
     {"hud_area", "HUD area", "Non-16:9 only. Centered (16:9): keeps HUD in the middle 16:9 area. Full screen: anchors HUD elements to the screen edges.", NULL, "screen", A_LIVE, 0,
      {"16:9", "screen"}, {"Centered (16:9)", "Full screen"}, 0},
+    {"hud_upscale", "HUD upscaling", "Sharpens 720p HUD and UI textures on the GPU (edge-directed + neural filter). 2\xC3\x97 uses less VRAM; 4\xC3\x97 is sharpest for 4K. Applies live.", "MR_HUD_UPSCALE", "off", A_LIVE, 0,
+     {"off", "2x", "4x"}, {"Off", "2\xC3\x97", "4\xC3\x97"}, 0},
     {"frame_time_overlay", "Performance overlay", "Shows FPS and average frame time of the last second at the top right of the picture.", NULL, "off", A_LIVE, 0,
      {"off", "on"}, {"Off", "On"}, 0},
     {"audio_output", "Audio output", "Stereo: the game mixes down to two channels, as a console set to stereo. Surround: the game's own 5.1 mix goes to your sound device (fewer speakers get it mixed down). Applies at the next start.", "MR_AUDIO_CHANNELS", "stereo", A_RESTART, 0,
@@ -202,9 +204,9 @@ static const Row k_rows[] = {
     /* ---- Page 2: Keyboard & mouse ---- */
     {"kb_reset", "Reset to defaults", "Restores all keyboard keys, mouse buttons and mouse camera settings to defaults. Press again to confirm.", NULL, "reset", A_KB_RESET, 0,
      {"reset"}, {"Reset"}, 0},
-    {"mouse_camera", "Mouse camera", "Move the camera with the mouse while the game window is active. Esc or Alt+Tab releases the cursor.", NULL, "on", A_MOUSE_CAM, 0,
-     {"off", "on"}, {"Off", "On"}, 0},
-    {"mouse_sensitivity", "Mouse sensitivity", "How fast moving the mouse turns the camera. 1.0\xC3\x97 reaches full turn speed at 1200 counts a second.", NULL, "1.0", A_MOUSE_SENS, 0,
+    {"mouse_camera", "Mouse camera", "Move the camera with the mouse while the game window is active. Esc or Alt+Tab releases the cursor. Right stick: as a stick, with its dead zone and top speed.", NULL, "on", A_MOUSE_CAM, 0,
+     {"off", "stick", "on"}, {"Off", "Right stick", "On"}, 0},
+    {"mouse_sensitivity", "Mouse sensitivity", "How far moving the mouse turns the camera. 1.0\xC3\x97 is about 0.06 degrees a count.", NULL, "1.0", A_MOUSE_SENS, 0,
      {"0.25", "0.5", "0.75", "1.0", "1.25", "1.5", "2.0", "2.5", "3.0"},
      {"0.25\xC3\x97", "0.5\xC3\x97", "0.75\xC3\x97", "1.0\xC3\x97", "1.25\xC3\x97", "1.5\xC3\x97", "2.0\xC3\x97", "2.5\xC3\x97", "3.0\xC3\x97"}, 0},
     {"mouse_invert_y", "Invert mouse Y", "Invert vertical mouse camera look (moving the mouse up tilts the camera down).", NULL, "off", A_MOUSE_INV, 0,
@@ -310,7 +312,7 @@ static void kb_sync(int snapshot) {
             g_cur[i] = g_kb[k_rows[i].slot];
             if (snapshot) g_start[i] = g_kb_start[k_rows[i].slot];
         } else if (a == A_MOUSE_CAM) {
-            g_cur[i] = cam ? 1 : 0;
+            g_cur[i] = cam == 2 ? 1 : cam ? 2 : 0;
             if (snapshot) g_start[i] = g_cur[i];
         } else if (a == A_MOUSE_INV) {
             g_cur[i] = inv ? 1 : 0;
@@ -380,7 +382,7 @@ static void menu_init(void) {                              /* the first opening:
         g_shown[i] = !r->optional || have;
         if ((g_cur[i] = find_val(i, v)) < 0) snprintf(g_raw[i], sizeof g_raw[i], "%s", v);
         g_start[i] = g_cur[i];
-        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "shadow_scale")) ? 2 : r->apply == A_SIZE && g_cur[i - 1] ? 3 : 0;   /* 3: not windowed (the window row is the one above) */
+        g_lock_why[i] = g_env_set[i] ? 1 : o->profile == 1 && (!strcmp(r->key, "vsync") || !strcmp(r->key, "resolution_scale") || !strcmp(r->key, "shadow_scale") || !strcmp(r->key, "hud_upscale")) ? 2 : r->apply == A_SIZE && g_cur[i - 1] ? 3 : 0;   /* 3: not windowed (the window row is the one above) */
     }
     binds_load();
     if (!row_on(g_sel)) page_go(0, 0);

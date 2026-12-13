@@ -934,6 +934,41 @@ static void mouse_spin_tick(void) {
     }
 }
 
+/* [moonriver] The mouse turns the gameplay camera itself (after Witch Time #405): as a right stick it had the camera's dead zone
+ * and its top speed. nnhid.c adds the mouse's movement to game_mouse_cam as an angle (microradians: right, up) while
+ * game_mouse_cam_live says the camera took it in the frame before; elsewhere the mouse stays a stick. f_710093c13c turns the
+ * gameplay camera by a stick, called from 113 places of the camera code (x19 the camera, x20 its copy of the stick: camera
+ * + 2232 the right one, + 2224 the left; floats of +-1000, dead zone 200, full at 1000; yaw camera + 1652, pitch + 1648,
+ * radians), and it calls here twice (post_lift.rs MOUSE_CAM_SITES): site 1 (0x710093c25c), the frame's pitch (s5) and yaw (s1)
+ * from the stick (full stick at 60 fps: 0.0545 a frame): the mouse's angle is added before the camera's own rules (axes off,
+ * the signs at camera + 1092 and + 1096, the pitch limit at + 2132), none while R3 (camera reset) is held, as for the stick;
+ * site 0 (0x710093c308), the "stick in use" test (s2 the stick's x, s1 200): a moving mouse puts a resting stick just past the
+ * dead zone, so the camera knows it is being steered. */
+__declspec(dllexport) volatile int game_mouse_cam[2], game_mouse_cam_live;
+static int g_mouse_cam_ran, g_mouse_cam_moved;
+void recomps_mouse_cam(Ctx *c, int site) {
+    if (c->x[20] != c->x[19] + 2232ULL) return;            /* a camera on the left stick */
+    if (site == 0) {
+        uint32_t yb = rd32(c->x[20] + 4ULL);
+        float y;
+        memcpy(&y, &yb, 4);
+        if (g_mouse_cam_moved && fabsf(c->v[2].f[0]) <= 200.0f && fabsf(y) <= 200.0f) c->v[2].f[0] = 200.0001f;
+        g_mouse_cam_moved = 0;
+        return;
+    }
+    g_mouse_cam_ran = 1;
+    int ax = __atomic_exchange_n(&game_mouse_cam[0], 0, __ATOMIC_RELAXED), ay = __atomic_exchange_n(&game_mouse_cam[1], 0, __ATOMIC_RELAXED);
+    g_mouse_cam_moved = ax | ay;
+    uint64_t pad = rd64(0x7101866998ULL);
+    if (pad && (rd32(pad) & 0x8000u)) return;               /* R3 held */
+    c->v[1].f[0] += (float)ax * 1e-6f;                      /* yaw: the stick's right is positive here */
+    c->v[5].f[0] -= (float)ay * 1e-6f;                      /* pitch: the stick's up is negative here */
+}
+static void mouse_cam_tick(void) {                          /* once a frame: an angle no camera took is dropped, not kept for later */
+    if (!(game_mouse_cam_live = g_mouse_cam_ran)) game_mouse_cam[0] = game_mouse_cam[1] = 0;
+    g_mouse_cam_ran = 0;
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
     (void)c;
@@ -941,6 +976,7 @@ void recomps_rebind_pad(Ctx *c) {
     static uint32_t s_prev_out;
 
     mouse_spin_tick();
+    mouse_cam_tick();
 
     uint64_t save = rd64(0x71018668d0ULL);
     if (save) {
