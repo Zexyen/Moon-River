@@ -705,3 +705,4 @@ int nvn_vk_hdr_on(void) { return V.hdr != 0; }             /* [moonriver] pcmenu
 #include "nvn_vk_xess.c"                                   /* [moonriver] Intel XeSS Super Resolution with the player's libxess.dll */
 #include "nvn_vk_fg.c"                                     /* [moonriver] issue 119: frame generation with the player's DLLs */
 #include "nvn_vk_ao.c"                                     /* [moonriver] issue #90: ambient occlusion on the opaque scene */
+#include "nvn_vk_hudup.c"                                  /* [moonriver] issue #78: GPU neural/EASU HUD texture upscaler */

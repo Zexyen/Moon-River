@@ -147,6 +147,7 @@ const std::vector<SettingDef>& setting_defs()
 		{"aspect_ratio", "Aspect ratio", "Auto matches the window or monitor. Wider than 16:9 uses Hor+; narrower (like 16:10 Steam Deck) uses Vert+.",
 			{{"16:9", "16:9"}, {"auto", "Auto"}}, 1, "16:9"},
 		{"hud_area", "HUD area", "Non-16:9 only: keep the HUD centered in 16:9 or anchor to the full screen edges.", {{"16:9", "Centered (16:9)"}, {"screen", "Full screen"}}, 1, "screen"},
+		{"hud_upscale", "HUD upscaling", "Sharpens 720p HUD and UI textures on the GPU. 2x uses less VRAM; 4x is sharpest for 4K.", {{"off", "Off"}, {"2x", "2x"}, {"4x", "4x"}}, 1, "off"},
 		{"upscaler", "Upscaling", UPSCALER_NOTE,
 			{{"off", "Off"}, {"fsr3", "FSR 3 Native AA"}, {"fsr3_quality", "FSR 3 Quality"}, {"fsr3_balanced", "FSR 3 Balanced"}, {"fsr3_performance", "FSR 3 Performance"}, {"fsr3_ultra_performance", "FSR 3 Ultra Performance"},
 			 {"dlaa", "DLAA"}, {"dlss_quality", "DLSS Quality"}, {"dlss_balanced", "DLSS Balanced"}, {"dlss_performance", "DLSS Performance"}, {"dlss_ultra_performance", "DLSS Ultra Performance"},
