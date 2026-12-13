@@ -138,6 +138,12 @@ static const char *const k_default_ini =
 ";   screen: anchors HUD elements to the screen edges. 16:9: keeps the HUD in a centered 16:9 area.\r\n"
 "hud_area = screen\r\n"
 "\r\n"
+"; hud_upscale = off | 2x | 4x      (Vulkan)\r\n"
+";   off: the game's 720p HUD and UI textures as authored.\r\n"
+";   2x / 4x: sharpens HUD and UI textures on the GPU (edge-directed + neural filter).\r\n"
+";   2x uses less VRAM; 4x is sharpest for 4K. Applies while the game runs.\r\n"
+"hud_upscale = off\r\n"
+"\r\n"
 "; frame_time_overlay = off | on\r\n"
 ";   on: shows FPS and average frame time in the top-left corner, in the window title, and as a 'frame-time:' line in the log.\r\n"
 "frame_time_overlay = off\r\n"
@@ -388,6 +394,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "hdr_peak")) { float v = (float)atof(val); o->hdr_peak = v >= 80.0f && v <= 10000.0f ? v : 0.0f; }      /* [moonriver] auto, or a value out of range */
         else if (!_stricmp(key, "bc7_textures")) o->bc7_textures = !_stricmp(val, "on");      /* #54 */
         else if (!_stricmp(key, "hud_area")) o->hud_centre = !_stricmp(val, "16:9");      /* [moonriver] */
+        else if (!_stricmp(key, "hud_upscale")) o->hud_upscale = (!_stricmp(val, "4x") || !strcmp(val, "4")) ? 4 : (!_stricmp(val, "2x") || !strcmp(val, "2")) ? 2 : 0;      /* [moonriver] issue #78 */
         else if (!_stricmp(key, "aspect_ratio")) { float a, b; int n = sscanf(val, "%f:%f", &a, &b); o->aspect_ratio = !_stricmp(val, "auto") ? -1.0f : n == 2 && b > 0 ? a / b : n == 1 ? a : 0.0f; }      /* [moonriver] */
         else if (!_stricmp(key, "audio_output")) o->surround = !_stricmp(val, "surround");      /* [moonriver] issue 36 */
         else if (!_stricmp(key, "volume")) { float v = (float)atof(val) / 100.0f; o->volume = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
@@ -503,7 +510,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         printf("graphics options: frame_rate=%d: paced at %d fps, keeping real time\n", o->frame_rate, o->frame_rate);
     }
     if (o->profile == 1) {       /* the low-end profile wins over the keys it sets, wherever they stand in the file (values: O1_options.md, session 9) */
-        o->scale = GFX_LOW_SCALE; o->shadow_scale = 1.0f; o->aniso = 0; o->texture_lod_bias = 0.0f; o->present = 0;
+        o->scale = GFX_LOW_SCALE; o->shadow_scale = 1.0f; o->hud_upscale = 0; o->aniso = 0; o->texture_lod_bias = 0.0f; o->present = 0;
     }
     printf("graphics profile: %s\n", o->profile == 1 ? "low (weak or integrated GPU): resolution_scale=" GFX_LOW_SCALE_TEXT ", the game's own texture filtering, vsync=clock; these keys of the file are not used"
                                                      : "custom (every key of graphics.ini as written; 'profile = low' is the set for a weak or integrated GPU)");
@@ -514,8 +521,9 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
-    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s (strength %.0f, radius %.2f)\n",      /* [issue 42] a log without them could not say what was set */
-           k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off", o->ambient_occlusion ? "on" : "off", o->ao_strength * 100.0f, o->ao_radius);
+    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s (strength %.0f, radius %.2f) hud_upscale=%s\n",      /* [issue 42] a log without them could not say what was set */
+           k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off", o->ambient_occlusion ? "on" : "off", o->ao_strength * 100.0f, o->ao_radius,
+           o->hud_upscale == 4 ? "4x" : o->hud_upscale == 2 ? "2x" : "off");
     if (o->scale != 1.0f && o->renderer) printf("graphics options: resolution_scale=%.2f is ignored by the OpenGL renderer (Vulkan only)\n", o->scale);
     if (o->scale != 1.0f && (o->scale < 0.25f || o->scale > 3.0f)) printf("graphics options: resolution_scale=%.2f is outside 0.25 .. 3.0: the nearest of the two is used\n", o->scale);      /* PR #8 (stephenjayakar): above 1.0 allowed (nvn_vk_draw.c RS_MAX = 2.0) */
     fflush(stdout);
@@ -684,7 +692,7 @@ int gfx_option_set(const char *key, const char *val) {
     g_opt.window_mode = t.window_mode; g_opt.width = t.width; g_opt.height = t.height;
     g_opt.present = t.present; g_opt.aniso = t.aniso; g_opt.aspect_stretch = t.aspect_stretch; g_opt.cutscene_fps = t.cutscene_fps;
     g_opt.overlay = t.overlay; g_opt.volume = t.volume;
-    g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre;
+    g_opt.texture_lod_bias = t.texture_lod_bias; g_opt.scale = t.scale; g_opt.shadow_scale = t.shadow_scale; g_opt.hud_centre = t.hud_centre; g_opt.hud_upscale = t.hud_upscale;
     g_opt.model_lod_high = t.model_lod_high; g_opt.no_film_grain = t.no_film_grain; g_opt.no_deband = t.no_deband; g_opt.upscaler = t.upscaler;
     g_opt.ambient_occlusion = t.ambient_occlusion; g_opt.ao_strength = t.ao_strength; g_opt.ao_radius = t.ao_radius;
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;

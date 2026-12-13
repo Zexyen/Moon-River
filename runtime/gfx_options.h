@@ -48,6 +48,7 @@ typedef struct {
     int cutscene_fps;       /* [moonriver] cutscene_fps = 30 (default) | 60: real-time cutscenes in Bayonetta 2's 60 fps mode (game_shim_eh.c via MR_CUTSCENE_FPS) */
     int surround;           /* [moonriver] issue 36: audio_output = stereo (0) | surround (1: the game's own 5.1 mix goes to the device, nnaudio.c); at the next start; env MR_AUDIO_CHANNELS wins */
     float volume;           /* [moonriver] issue 36: volume = 0 .. 200 in the file, 0 .. 2 here (1 = the game's own level; above it loud passages can clip); live (nnaudio.c convert) */
+    int hud_upscale;        /* [moonriver] issue #78: hud_upscale = off (0, default) | 2x (2) | 4x (4); nvn_vk_hudup.c (env MR_HUD_UPSCALE wins) */
 } GfxOptions;
 const GfxOptions *gfx_options(void);      /* any thread; read once (the file is written with defaults when it does not exist) */
 int gfx_pace_rate(void);                  /* [Recomps#1] the rate display.c paces the game at: frame_rate (30 .. 960; MR_PACE_120=0 above 60: 60) */

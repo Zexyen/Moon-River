@@ -214,6 +214,13 @@ int main(int argc, char **argv) {
     assert(hdr_row >= 0 && !strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "screen") && gfx_options()->hud_centre == 0 && !row_restart(hdr_row));
     change(hdr_row, -1, 0); assert(!strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "16:9") && gfx_options()->hud_centre == 1 && !row_restart(hdr_row));
     change(hdr_row, 1, 0); assert(!strcmp(k_rows[hdr_row].val[g_cur[hdr_row]], "screen") && gfx_options()->hud_centre == 0 && !row_restart(hdr_row));
+    /* hud_upscale (issue #78): off / 2x / 4x, applies live */
+    int hur = row_of("hud_upscale");
+    assert(hur >= 0 && row_count(hur) == 3 && gfx_options()->hud_upscale == 0 && !strcmp(k_rows[hur].val[g_cur[hur]], "off") && !row_restart(hur));
+    change(hur, 1, 0); assert(gfx_options()->hud_upscale == 2 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "2x"));
+    change(hur, 1, 0); assert(gfx_options()->hud_upscale == 4 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "4x"));
+    assert(gfx_option_set("hud_upscale", "bogus") && gfx_options()->hud_upscale == 0);
+    set_value(hur, 0); assert(gfx_options()->hud_upscale == 0 && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "off"));
     /* upscaler, sharpness, frame_generation, frame_time_overlay, language, frame_rate */
     int ur = row_of("upscaler"), sr = row_of("sharpness"), fgr = row_of("frame_generation"), fgt = row_of("frame_generator"), fgh = row_of("frame_generation_hud");
     int po = row_of("frame_time_overlay"), lr = row_of("language"), fr = row_of("frame_rate");
