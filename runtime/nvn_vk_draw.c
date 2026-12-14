@@ -6681,7 +6681,7 @@ static void uw2d_begin(const Cmd *m, int indexed) {
     }
     static long long g_uw_bg_frame = -1;
     static int g_uw_menu_bg = 0, g_uw_hud_seen = 0, g_uw_menu_prev = 0;
-    static int g_uw_shop = 0, g_uw_shop_side = 0;
+    static int g_uw_shop = 0, g_uw_shop_side = 0, g_uw_menu_hdr = 0;
     {
         long long f = nvn_front_frame_next();
         if (f != g_uw_bg_frame) {
@@ -6691,11 +6691,13 @@ static void uw2d_begin(const Cmd *m, int indexed) {
             g_uw_hud_seen = 0;
             g_uw_shop = 0;
             g_uw_shop_side = 0;
+            g_uw_menu_hdr = 0;
         }
     }
     int k = -1;
     int onscreen = fabsf(R.viewport[2] - W) <= 0.5f && !(R.ncol && R.col[0].tex && fabsf((float)R.col[0].tex->b.width - W) > 0.5f);
-    if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f)
+    if (onscreen && fabsf(w[3] - 45.0f) < 25.0f && fabsf(w[7] - 52.0f) < 25.0f && x0 >= 15.0f && x1 <= 400.0f && y0 >= 10.0f && y1 <= 110.0f &&
+        x1 - x0 >= 100.0f)      /* the health gauge (176 and 324 wide), not a 5 px menu sparkle drifting through the corner */
         g_uw_hud_seen = 1;
     if (onscreen && !gfx_options()->hud_centre && !g_uw_hud_seen && !g_uw_menu_bg && !g_uw_shop &&
         x1 - x0 >= 440.0f && x1 - x0 <= 520.0f && y1 - y0 >= 95.0f && y1 - y0 <= 130.0f && y0 >= 15.0f && y0 <= 45.0f && x1 <= 520.0f) {
@@ -6710,7 +6712,8 @@ static void uw2d_begin(const Cmd *m, int indexed) {
     else if (!g_uw_shop && y1 - y0 >= 200.0f && ((fabsf(w[3] - 1280.0f) < 0.5f && x1 > 1279.0f && x1 < 1281.0f && x0 > 320.0f && 1280.0f - x0 > 1.0f) || (x1 > 1300.0f && x0 > 320.0f && x0 < 1260.0f))) { g_uw_menu_bg = 1; k = 2; }
     else if (!g_uw_shop && y1 - y0 >= 200.0f && ((fabsf(w[3]) < 0.5f && x0 > -1.0f && x0 < 1.0f && x1 > 1.0f && x1 < 960.0f) || (x0 < -20.0f && x1 > 20.0f && x1 < 960.0f))) { g_uw_menu_bg = 1; k = 5; }
     else {
-        if (!g_uw_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f)
+        if (!g_uw_hud_seen && x1 - x0 >= 300.0f && y1 - y0 >= 250.0f && y0 >= 40.0f && y1 <= 680.0f &&
+            y1 >= 410.0f)       /* a menu panel reaches below the middle (436 or more); the chapter card's entry glow (388 at most) does not */
             g_uw_menu_bg = 1;
         int wide_hud = !gfx_options()->hud_centre && (g_uw_hud_seen || (!g_uw_menu_bg && !g_uw_menu_prev));
         int wbased = w[3] > 1280.0f + (W - 1280.0f) * 0.25f && w[3] <= W + 0.5f && y1 < 140.0f;
@@ -6751,8 +6754,24 @@ static void uw2d_begin(const Cmd *m, int indexed) {
                 memcpy(g_uw_sc_keep, R.scissor, sizeof g_uw_sc_keep); g_uw_sc_had = R.have_scissor; g_uw_sc = 1;
                 R.scissor[0] += (int)(W - 1280.0f); R.dyn_dirty = 1;
             }
+        } else if (!wide_hud && !g_uw_hud_seen && !has_scr && y0 >= 10.0f && y0 < 60.0f && y1 - y0 >= 40.0f && y1 - y0 < 150.0f && fabsf(x0 - w[3]) < 1.0f && x0 < 0.0f && x0 > -20.0f && x1 >= 300.0f && x1 < 960.0f) {
+            if (!gfx_options()->hud_centre) { g_uw_menu_hdr = 1; k = 0; }
+            else k = 5;
+        } else if (!wide_hud && !g_uw_hud_seen && !has_scr && g_uw_menu_hdr &&
+                   ((x1 - x0 < 40.0f && y1 - y0 < 40.0f && x0 >= -20.0f && x1 <= 650.0f && y0 >= 0.0f && y1 <= 140.0f) ||
+                    (fabsf(w[3] - 76.0f) < 20.0f && fabsf(w[7] - 69.0f) < 20.0f && x0 >= 40.0f && x1 <= 800.0f && y0 >= 10.0f && y1 <= 140.0f))) {
+            k = 0;
+        } else if (!wide_hud && !g_uw_hud_seen && !has_scr && !gfx_options()->hud_centre &&
+                   w[3] >= 1150.0f && w[3] <= 1285.0f && w[7] >= 620.0f && w[7] <= 695.0f && y0 >= 600.0f && y1 <= 725.0f && x0 >= 400.0f && x1 - x0 < 950.0f) {
+            k = 3;
+            if (R.have_scissor && !(R.scissor[0] <= 0 && R.scissor[0] + R.scissor[2] >= (int)W)) {
+                memcpy(g_uw_sc_keep, R.scissor, sizeof g_uw_sc_keep); g_uw_sc_had = R.have_scissor; g_uw_sc = 1;
+                R.scissor[0] += (int)(W - 1280.0f); R.dyn_dirty = 1;
+            }
         } else if (!wide_hud && !has_scr && y0 >= 580.0f && w[0] > 2.0f && fabsf(x0 - w[3]) < 1.0f && x0 >= 1200.0f && x0 < 1279.0f && x1 > 1280.5f && y1 - y0 < 120.0f) {
             k = 2;
+        } else if (g_uw_menu_hdr && y1 > 140.0f) {
+            g_uw_menu_hdr = 0;
         }
         if (k < 0) {
             if (has_scr) {
