@@ -6468,6 +6468,42 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     }
     if (vz1 - vz0 >= 0.5f * (-vz0)) return 0;
     if (!lock && vz0 < -1.0f) return 0;                 /* a scene mesh that samples the screen (water, glass) is far away */
+    /* [issue 115] The clock frame's pictures: the scene so far, drawn on halves and quarters of the clock's dial (z ~0, texture
+     * coordinates as two halfs at byte 12, u along the piece's local x or y), 0.1 to 0.2 from the frame's camera, which pans,
+     * zooms and rolls over them. The picture is 16:9 on the dial but the scene is wider, so each piece is made W / 1280
+     * longer along its own u axis, about the dial's centre so that no piece grows over the one next to it: right for every
+     * piece and camera angle, where widening the projection (below, issue 71) only fits one that faces the screen upright. */
+    if (!tall && vz0 >= -1.0f && stride >= 16 && hi - lo >= 4 && u2->size <= sizeof g_uw_fx[0] && uw_has_screen_tex((int)(W + 0.5f))) {
+        double n = (double)(hi - lo), sx = 0, sy = 0, su = 0, sxx = 0, syy = 0, sxy = 0, sxu = 0, syu = 0;
+        int ok = 1;
+        for (uint64_t i = lo; i < hi; i++) {
+            const uint8_t *vb = (const uint8_t *)P(R.vbuf[0].addr) + i * stride;
+            const float *v = (const float *)vb;
+            uint16_t hu; memcpy(&hu, vb + 12, 2);
+            float uu = tex_half_to_float(hu);
+            if (uu < -0.01f || uu > 1.01f || fabsf(v[2]) > 0.01f) { ok = 0; break; }
+            sx += v[0]; sy += v[1]; su += uu; sxx += (double)v[0] * v[0]; syy += (double)v[1] * v[1]; sxy += (double)v[0] * v[1]; sxu += (double)v[0] * uu; syu += (double)v[1] * uu;
+        }
+        double cxx = sxx - sx * sx / n, cyy = syy - sy * sy / n, cxy = sxy - sx * sy / n, cxu = sxu - sx * su / n, cyu = syu - sy * su / n;
+        double det = cxx * cyy - cxy * cxy;
+        if (ok && det > 1e-12) {
+            double gx = (cxu * cyy - cyu * cxy) / det, gy = (cyu * cxx - cxu * cxy) / det;      /* u = u0 + gx x + gy y, least squares */
+            int ax = fabs(gx) > 4.0 * fabs(gy) ? 0 : fabs(gy) > 4.0 * fabs(gx) ? 1 : -1;
+            if (ax >= 0) {
+                float sc = W / 1280.0f;
+                uint8_t tmp[256];
+                memcpy(tmp, M, (size_t)u2->size);
+                float *T = (float *)tmp;
+                for (int r = 0; r < 3; r++) T[r * 4 + ax] *= sc;
+                uint8_t *p = g_uw_fx[g_uw_fxn++ & 4095];
+                uw_write_cached(p, tmp, (size_t)u2->size);
+                g_uw_keep = *u2; g_uw_on = 1 + 2;
+                R.ubo[0][2].addr = (uint64_t)(uintptr_t)p;
+                if (uw_log_on()) { static int k; if (k++ < 40) printf("UW3D(picture) f%lld vs#%d fs#%d n %d axis %c scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, (int)(hi - lo), ax ? 'y' : 'x', sc); }
+                return 1;
+            }
+        }
+    }
     if (tall) {
         if (nx0 > -0.95f || nx1 < 0.95f || (lock && ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
         float scale = H / 720.0f, sy0 = ny0 * scale, sy1 = ny1 * scale;
@@ -6486,10 +6522,7 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D(tall) f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
         return 1;
     }
-    /* [issue 115] the screen-picture plane may stop short of the top or bottom edge, where the clock frame's ornament covers it
-     * (Chapter V opening, the face close-up: ny -0.91..1.26); left unwidened there, the picture is squeezed between black sides */
-    float edge = vz0 >= -1.0f && uw_has_screen_tex((int)(W + 0.5f)) ? 0.85f : 0.95f;
-    if (ny0 > -edge || ny1 < edge || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
+    if (ny0 > -0.95f || ny1 < 0.95f || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
     float scale = W / 1280.0f, sx0 = nx0 * scale, sx1 = nx1 * scale;
     int full = sx0 < -0.85f && sx1 > 0.85f && (!lock || fabsf(sx0 + sx1) < 0.30f);
     int lhalf = sx0 < -0.85f && fabsf(sx1) < 0.25f;
