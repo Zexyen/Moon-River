@@ -6447,7 +6447,8 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         }
         VM[r * 4 + 3] = V[r * 4 + 0] * M[3] + V[r * 4 + 1] * M[7] + V[r * 4 + 2] * M[11] + V[r * 4 + 3];
     }
-    if (!lock && !uw_has_screen_tex((int)(W + 0.5f))) return 0;
+    int scr = uw_has_screen_tex((int)(W + 0.5f));
+    if (!lock && !scr) return 0;
     uint64_t lo, hi;
     if (!uw_vrange(m, indexed, &lo, &hi) || hi - lo > 1024 || hi * stride > R.vbuf[0].size) return 0;
     float nx0 = 1e30f, nx1 = -1e30f, ny0 = 1e30f, ny1 = -1e30f, vz0 = 1e30f, vz1 = -1e30f;
@@ -6456,7 +6457,7 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         float vx = VM[0] * v[0] + VM[1] * v[1] + VM[2] * v[2] + VM[3];
         float vy = VM[4] * v[0] + VM[5] * v[1] + VM[6] * v[2] + VM[7];
         float vz = VM[8] * v[0] + VM[9] * v[1] + VM[10] * v[2] + VM[11];
-        if (vz >= (lock ? -0.1f : -0.01f)) return 0;      /* [issue 71] the clock frame's plane is 0.1 from its camera */
+        if (vz >= (lock && !scr ? -0.1f : -0.01f)) return 0;      /* [issue 71] the clock frame's plane is 0.1 from its camera */
         float cx = Pm[0] * vx + Pm[1] * vy + Pm[2] * vz + Pm[3];
         float cy = Pm[4] * vx + Pm[5] * vy + Pm[6] * vz + Pm[7];
         float cw = Pm[12] * vx + Pm[13] * vy + Pm[14] * vz + Pm[15];
@@ -6473,7 +6474,7 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
      * zooms and rolls over them. The picture is 16:9 on the dial but the scene is wider, so each piece is made W / 1280
      * longer along its own u axis, about the dial's centre so that no piece grows over the one next to it: right for every
      * piece and camera angle, where widening the projection (below, issue 71) only fits one that faces the screen upright. */
-    if (!tall && vz0 >= -1.0f && stride >= 16 && hi - lo >= 4 && u2->size <= sizeof g_uw_fx[0] && uw_has_screen_tex((int)(W + 0.5f))) {
+    if (!tall && vz0 >= -1.0f && stride >= 16 && hi - lo >= 4 && u2->size <= sizeof g_uw_fx[0] && scr) {
         double n = (double)(hi - lo), sx = 0, sy = 0, su = 0, sxx = 0, syy = 0, sxy = 0, sxu = 0, syu = 0;
         int ok = 1;
         for (uint64_t i = lo; i < hi; i++) {
@@ -6504,6 +6505,7 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
             }
         }
     }
+    if (lock && vz1 >= -0.1f) return 0;                 /* [issue 115] closer than that, only the clock frame's pictures above */
     if (tall) {
         if (nx0 > -0.95f || nx1 < 0.95f || (lock && ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
         float scale = H / 720.0f, sy0 = ny0 * scale, sy1 = ny1 * scale;
