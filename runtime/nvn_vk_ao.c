@@ -9,8 +9,9 @@
  *  - gen, at half size (at most 1080 lines: a third above 2160): GTAO (XeGTAO's form, 2 slices x 2 sides x 4 steps) on the
  *    view positions made from the depth (D3D projection, 0 near, not reversed: L = B / (d + A), c3[26], c3[27]), normals
  *    from the depth (the nearer of each pair of neighbours); out: visibility, the view distance and its slope;
- *  - blur, at half size: a depth-aware 5 x 5 average (1 2 2 2 1 a row: each of the 16 noise phases the same weight), the
- *    neighbours' distances compared with the centre's plane (its slope), so the noise goes without the AO crossing edges;
+ *  - blur, at half size, twice (img -> img2 -> img): a depth-aware 5 x 5 average (1 2 2 2 1 a row: each of the 16 noise
+ *    phases the same weight), the neighbours' distances compared with the centre's plane (its slope), so the noise goes
+ *    without the AO crossing edges;
  *  - apply, at the scene's size: bilinear from the 4 nearest half-size texels, each weighted by how well its depth (and
  *    slope) matches the pixel's (no half-size steps: issue #90's "blocky" without an upscaler), faded out between 60 and
  *    100 m (the depth is coarse that far: 2.4 mm a step at 60 m), multiplied into the scene's RGB in place (a storage
@@ -234,7 +235,11 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
         VkDescriptorType t[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
         ao_dispatch(1, 3, v, l, t, pc, (uint32_t)(hw + 7) / 8, (uint32_t)(hh + 7) / 8); }
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
-    {   VkImageView v[3] = {dview, A.img2.all, cview}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
+    {   VkImageView v[3] = {dview, A.img2.all, A.img.all}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
+        VkDescriptorType t[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
+        ao_dispatch(1, 3, v, l, t, pc, (uint32_t)(hw + 7) / 8, (uint32_t)(hh + 7) / 8); }      /* the blur again, back into img: one pass left a fine dither on curved skin (issue #90: under Bayonetta's glasses), 0.02 ms at 4K */
+    fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_READ_BIT);
+    {   VkImageView v[3] = {dview, A.img.all, cview}; VkImageLayout l[3] = {vd->layout, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorType t[3] = {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE};
         ao_dispatch(2, 3, v, l, t, pc, (uint32_t)(w + 7) / 8, (uint32_t)(h + 7) / 8); }
     fsr_barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
