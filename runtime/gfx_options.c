@@ -426,7 +426,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (o->wide_width < 0) {
             o->wide_width = env_w;
             o->wide_height = env_w ? 0 : env_h;
-            if (!o->wide_width && !o->wide_height && o->aspect_ratio <= 0.0f && !getenv("RECOMPS_ASPECT")) {      /* [issue 115] auto (-1) too: it asks for the same shape, and RECOMPS_ASPECT (gfx_aspect_window) still wins */
+            if (!o->wide_width && !o->wide_height && (o->aspect_ratio == 0.0f || o->aspect_ratio < 0.0f) && !getenv("RECOMPS_ASPECT")) {      /* < 0: aspect_ratio = auto (its monitor detection must run too) */
                 int dw = 0, dh = 0;
                 if (!o->window_mode) {
                     dw = o->width; dh = o->height;
