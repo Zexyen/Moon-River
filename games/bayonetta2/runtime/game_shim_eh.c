@@ -362,6 +362,45 @@ void recomps_evfix_test(Ctx *c) {
     ev = -1;
 }
 
+/* Overlapping cutscene teardown safety (issues #60, #80, #114).
+ * When an outgoing event finishes on the update after the next cutscene has already started
+ * (as happens at 60 fps between Chapter IX's event 4a02 and event 4010, or whenever a background
+ * event ends during a cutscene), its teardown (0x7100e26b28 -> 0x7100e26df4) unconditionally
+ * calls 0x7100eb05fc([0x710186b520]) and 0x7100985f7c([0x71018679f0]), clearing
+ * StageFilterMgr+14092 and wiping the new cutscene's filter/light tracks even though the manager
+ * already holds the new cutscene's (kind, id, room) key at +9316/+14096. With +14092 == 0 while
+ * 0x7100e1abd4() == 2, neither 0x7100eb77e0 nor 0x7100984e3c -> 0x7100eb7e24 ever calls
+ * 0x7100eb78d0(FilterManager) to reset FilterManager+1248 back to 1.0, so per-frame
+ * multiplicative flashes (0x7100eb7a20, lightning in event 4010) compound exponentially to white.
+ * 0x7100e26b28 also calls 0x71007b4788(0) unconditionally, clearing 30 fps / whole-step state
+ * while the incoming cutscene is still active. RECOMPS_EVFLT_FIX=0 restores the game's own. */
+static int evflt_fix_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("RECOMPS_EVFLT_FIX"); v = !e || atoi(e); }
+    return v;
+}
+int recomps_evflt_owns(uint64_t ev7264, uint64_t mgr, uint64_t owner_off) {
+    if (!evflt_fix_on() || !ev7264 || !mgr) return 1;
+    uint64_t ev = rd64(ev7264);
+    if (!ev) return 1;
+    uint64_t key = rd64(ev + 8464ULL);
+    if (!key) key = ev + 8448ULL;
+    return rd64(key) == rd64(mgr + owner_off) &&
+           rd32(key + 8ULL) == rd32(mgr + owner_off + 8ULL);
+}
+int recomps_evflt_active(void) {
+    if (!evflt_fix_on()) return 1;
+    uint64_t sf = rd64(0x71018679f0ULL);
+    return sf && rd32(sf + 14092ULL) != 0;
+}
+int recomps_evflt_other_cutscene(uint64_t ev) {
+    if (!evflt_fix_on() || !ev) return 0;
+    uint64_t em = rd64(0x71018717e8ULL);
+    if (!em) return 0;
+    uint32_t active = rd32(em + 8ULL);
+    return active > (rd32(ev + 8448ULL) == 0u ? 1u : 0u);
+}
+
 /* ============================================================================
  * 2. Action prompt ring angle (Finding 148)
  * ============================================================================ */
