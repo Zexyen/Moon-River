@@ -703,6 +703,7 @@ void recomps_fps_reload(Ctx *c, int C, int X) {
     fps_rl[0]++;
 }
 
+#include "step_whole.h"
 static int g_cutscene_want_30;
 static int recomps_cutscene_60_on(void);
 
@@ -804,13 +805,21 @@ void recomps_cutscene_fps_set(Ctx *c) {
 uint32_t recomps_cutscene_30_bit(void) { return g_cutscene_want_30 ? 0x20u : 0u; }
 
 void recomps_cutscene_fps_sync(void) {
-    if (!g_cutscene_want_30 || recomps_uncap_on()) return;
+    static float whole_acc;                         /* issue #112: real time owed to the cutscene's whole steps (step_whole.h) */
+    if (!g_cutscene_want_30 || recomps_uncap_on()) { whole_acc = 0; return; }
     uint64_t p_flag = rd64(0x71018668e0ULL);
     if (!p_flag) return;
     uint32_t f = rd32(p_flag + 4ULL);
     int want_60 = recomps_cutscene_60_on();
     if (want_60 && (f & 0x20u)) wr32(p_flag + 4ULL, f & ~0x20u);
     else if (!want_60 && !(f & 0x20u)) wr32(p_flag + 4ULL, f | 0x20u);
+    /* Called by the clock right after it stored this frame's step: the game reads the whole one. RECOMPS_STEP_WHOLE=0: the clock's own. */
+    static int whole = -1;
+    if (whole < 0) { const char *e = getenv("RECOMPS_STEP_WHOLE"); whole = !e || atoi(e); }
+    uint64_t p_clk = rd64(0x7101867708ULL);
+    if (!want_60 || !whole || !p_clk) { whole_acc = 0; return; }
+    float s = recomps_uncap_f(p_clk + 200), o = step_whole(&whole_acc, s);
+    uint32_t b; memcpy(&b, &o, 4); wr32(p_clk + 200, b);
 }
 
 /* Movie timeout above 60 fps (B2recomp issue #63 / PR #65) and with cutscene_fps=60. The game's
