@@ -19,6 +19,9 @@ const FUNCS_H_PROTOS: &str = r#"
 void recomps_evfix_deleted(Ctx *c, uint64_t entry);
 void recomps_evfix_slot(Ctx *c, uint64_t slot);
 void recomps_evfix_test(Ctx *c);
+int recomps_evflt_owns(uint64_t ev7264, uint64_t mgr, uint64_t owner_off);
+int recomps_evflt_active(void);
+int recomps_evflt_other_cutscene(uint64_t ev);
 void recomps_prompt_ring(uint64_t at, uint32_t mask);
 int recomps_uncap_on(void);
 float recomps_uncap_min(void);
@@ -394,6 +397,18 @@ fn replace_once(lines: &mut [String], prefix: &str, repl_prefix: &str) -> Result
     let i = hits[0];
     let rest = lines[i][prefix.len()..].to_string();
     lines[i] = format!("{}{}", repl_prefix, rest);
+    Ok(())
+}
+
+fn guard_line(lines: &mut [String], label: &str, cond: &str) -> Result<(), String> {
+    let pfx = format!("L_{}: ", label);
+    let hits: Vec<usize> = lines.iter().enumerate().filter(|(_, l)| l.starts_with(&pfx)).map(|(i, _)| i).collect();
+    if hits.len() != 1 {
+        return Err(format!("post_lift: expected 1 line starting with {:?}, found {}", pfx, hits.len()));
+    }
+    let i = hits[0];
+    let body = lines[i][pfx.len()..].to_string();
+    lines[i] = format!("{}if ({}) {{ {} }}", pfx, cond, body);
     Ok(())
 }
 
@@ -836,6 +851,32 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             return Err(format!("post_lift: f_{} entry mismatch in {}", fn_hex, fname));
         }
         ls.insert(lo + 2, call.to_string());
+    }
+    // 1b. Overlapping cutscene teardown safety (issues #60, #80, #114): outgoing event teardown must not wipe
+    // event filter/light managers already owned by another cutscene or clear 30 fps state while another runs,
+    // and the per-frame FilterManager reset must still run whenever no event filter track is active.
+    {
+        let fname = file_of("7100e26df4")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        guard_line(ls, "7100e26e1c", "recomps_evflt_owns(c->x[19], c->x[0], 9316)")?;
+        guard_line(ls, "7100e26e28", "recomps_evflt_owns(c->x[19], c->x[0], 14096)")?;
+    }
+    {
+        let fname = file_of("7100e26b28")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        guard_line(ls, "7100e26d48", "!recomps_evflt_other_cutscene(c->x[19])")?;
+    }
+    {
+        let fname = file_of("7100eb77e0")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(
+            ls,
+            "L_7100eb7838: (",
+            "if ((uint32_t)c->x[0] == 2 && !recomps_evflt_active()) c->x[0] = 1;\nL_7100eb7838: (",
+        )?;
     }
 
     // ---- 2. Action prompt ring angle (Finding 148) ----
@@ -1882,5 +1923,46 @@ mod tests {
         .map(String::from)
         .collect();
         assert_eq!(func_range(&lines, "7100c8fa98").unwrap(), (8, 11));
+    }
+
+    #[test]
+    fn evflt_teardown_and_reset_hooks() {
+        let mut td: Vec<String> = vec![
+            "L_7100e26d48: c->x[30] = 0x7100e26d4cULL; fl_out(c, &fl); f_71007b4788(c); fl_in(c, &fl);",
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; f_7100eb05fc(c);",
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; f_7100985f7c(c);",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        guard_line(&mut td, "7100e26d48", "!recomps_evflt_other_cutscene(c->x[19])").unwrap();
+        guard_line(&mut td, "7100e26e1c", "recomps_evflt_owns(c->x[19], c->x[0], 9316)").unwrap();
+        guard_line(&mut td, "7100e26e28", "recomps_evflt_owns(c->x[19], c->x[0], 14096)").unwrap();
+        assert_eq!(
+            td[0],
+            "L_7100e26d48: if (!recomps_evflt_other_cutscene(c->x[19])) { c->x[30] = 0x7100e26d4cULL; fl_out(c, &fl); f_71007b4788(c); fl_in(c, &fl); }"
+        );
+        assert_eq!(
+            td[1],
+            "L_7100e26e1c: if (recomps_evflt_owns(c->x[19], c->x[0], 9316)) { c->x[30] = 0x7100e26e20ULL; f_7100eb05fc(c); }"
+        );
+        assert_eq!(
+            td[2],
+            "L_7100e26e28: if (recomps_evflt_owns(c->x[19], c->x[0], 14096)) { c->x[30] = 0x7100e26e2cULL; f_7100985f7c(c); }"
+        );
+        let mut flt: Vec<String> = vec![
+            "L_7100eb7834: c->x[30] = 0x7100eb7838ULL; fl_out(c, &fl); f_7100e1abd4(c); fl_in(c, &fl);",
+            "L_7100eb7838: (void)(adds32_f(&fl, (uint32_t)c->x[0], ~(uint32_t)2ULL, 1));",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        replace_once(
+            &mut flt,
+            "L_7100eb7838: (",
+            "if ((uint32_t)c->x[0] == 2 && !recomps_evflt_active()) c->x[0] = 1;\nL_7100eb7838: (",
+        )
+        .unwrap();
+        assert!(flt[1].starts_with("if ((uint32_t)c->x[0] == 2 && !recomps_evflt_active()) c->x[0] = 1;\nL_7100eb7838: ("));
     }
 }
