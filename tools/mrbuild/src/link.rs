@@ -42,6 +42,7 @@ const HOST_SOURCES: &[&str] = &[
     "nvn_stub.c",
     "nvn_gl.c",
     "nvn_vk.c",
+    "nvn_reflex.c",
     "mx_translate.c",
     "tex_decode.c",
     "tex_pack.c",

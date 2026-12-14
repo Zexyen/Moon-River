@@ -12,6 +12,7 @@
 #include "runtime.h"
 #include "hostrt.h"
 #include "gfx_options.h"
+#include "nvn_reflex.h"                                   /* Reflex (MR_REFLEX=1): the driver's sleep and markers */
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -1133,7 +1134,7 @@ static void frame_queued(void) {
  *          the same (the tick was given; only the moment the game goes on moves), so its logic steps do not change.
  *          A late frame that had been delayed sets D to 0 for 60 frames (one late without a delay is not ours). MR_LATENCY_MARGIN=<ms> (default 2.0).
  *     lowest: low + the frame is presented as soon as it is ready (no hold for the tick, as vsync = off does). */
-static int g_lat_mode = -1, g_l1 = -1;
+static int g_lat_mode = -1, g_l1 = -1, g_l1_all = -1;
 static double g_lat_margin = 3.0;
 static volatile LONG g_lat_backoff;
 static LONG64 g_lat_r[256];                  /* release -> ready of the last 256 frames (QPC ticks) */
@@ -1148,6 +1149,7 @@ int latency_mode(void) {
         if (g_lat_mode < 0 || g_lat_mode > 2) g_lat_mode = 0;
         if (m && atof(m) >= 0.0) g_lat_margin = atof(m);
         g_l1 = getenv("MR_L1") && atoi(getenv("MR_L1"));
+        g_l1_all = getenv("MR_L1_ALL") && atoi(getenv("MR_L1_ALL"));   /* MR_L1_ALL: L1 stages and presses outside fight frames too (the training arena is not a fight) */
         printf("display: latency = %s%s (margin %.1f ms)%c", g_lat_mode == 2 ? "lowest" : g_lat_mode == 1 ? "low" : "normal",
                g_lat_mode ? ": the game is released late in the frame so that it reads the pad just in time for the next tick" : "", g_lat_margin, 10);
     }
@@ -1180,10 +1182,11 @@ void display_l1_poll(uint64_t buttons, long long fight_ticks, long long poll) {
     static uint64_t prev;
     LARGE_INTEGER now;
     latency_mode();
+    nvn_reflex_input();                                        /* Reflex: INPUT_SAMPLE + SIMULATION_START, and the present id this frame carries */
     QueryPerformanceCounter(&now);
     g_l1_poll_qpc = now.QuadPart; g_l1_polls++; g_l1_ticks = fight_ticks;
     if (g_l1_trace_left > 0) printf("l1-trace: %+8.2f %-26s POLL player 1 buttons %llx, fight ticks %lld%c", display_l1_ms(), "(poll)", (unsigned long long)buttons, fight_ticks, 10);
-    if (g_l1 && fight_ticks > 0 && buttons && !(prev & buttons)) {
+    if (g_l1 && (fight_ticks > 0 || g_l1_all) && buttons && !(prev & buttons)) {
         unsigned long nvn_front_present_tid(void);
         printf("l1-press: window refresh count %llu; player 1 poll %lld (fight-frame ticks %lld, presented frames %lld, poll thread %lu, presenting thread %lu): buttons %llx, %.2f ms after the game's release%c", (unsigned long long)(g_wnd_count_addr ? rd64(g_wnd_count_addr) : 0), poll, fight_ticks, (long long)g_frames, GetCurrentThreadId(), nvn_front_present_tid(),
                (unsigned long long)buttons, g_lat_release ? (double)(now.QuadPart - g_lat_release) * 1000.0 / (double)g_freq.QuadPart : -1.0, 10);
@@ -1250,7 +1253,7 @@ static void l1_done(int fight, LONG64 shown) {
     L1Frame *f = &g_l1_cur;
     if (!f->call) return;
     f->qp = now.QuadPart; f->shown = shown;
-    if (fight && g_l1) {
+    if ((fight || g_l1_all) && g_l1) {
         l1_add(0, f->release, f->poll); l1_add(1, f->poll, f->call); l1_add(2, f->call, f->ready); l1_add(3, f->ready, f->qp); l1_add(4, f->qp, f->shown); l1_add(5, f->poll, f->shown);
     }
     if (g_l1 && g_l1_press_left > 0) {
@@ -1267,7 +1270,8 @@ static void lat_release(void) {
     static HANDLE timer;
     LARGE_INTEGER now;
     latency_mode();
-    if (g_lat_mode > 0 && !g_lockstep) {
+    if (nvn_reflex_active()) nvn_reflex_sleep();          /* Reflex: the driver's clock where latency = low puts D */
+    else if (g_lat_mode > 0 && !g_lockstep) {
         LONG64 n = g_vsync_n, t = g_tick_at[n & 15];
         double per = g_lock_k ? (double)g_lock_k * g_vb_period : (double)g_freq.QuadPart / (double)g_pace_hz;
         g_lat_last_d = 0;
@@ -1301,7 +1305,7 @@ static void l1_report(FILE *out) {
         if (!g_l1_cnt[k]) continue;
         double q[4] = {0.5, 0.95, 0.99, 0}; double v[3] = {0, 0, 0};
         for (int j = 0; j < 3; j++) { LONG64 want = (LONG64)(q[j] * (double)g_l1_cnt[k]), acc = 0; for (int b = 0; b <= L1_BINS; b++) { acc += g_l1_hist[k][b]; if (acc > want) { v[j] = (b + 0.5) / 10.0; break; } } }
-        fprintf(out, "l1-stage: %-62s fight frames %6lld: mean %6.2f ms, median %6.2f, 95 %% %6.2f, 99 %% %6.2f, max %6.2f\n", k_l1_name[k], (long long)g_l1_cnt[k], g_l1_sum[k] / (double)g_l1_cnt[k], v[0], v[1], v[2], g_l1_max[k]);
+        fprintf(out, "l1-stage: %-62s %s %6lld: mean %6.2f ms, median %6.2f, 95 %% %6.2f, 99 %% %6.2f, max %6.2f\n", k_l1_name[k], g_l1_all ? "frames     " : "fight frames", (long long)g_l1_cnt[k], g_l1_sum[k] / (double)g_l1_cnt[k], v[0], v[1], v[2], g_l1_max[k]);
     }
 }
 
@@ -1316,6 +1320,7 @@ static void l1_report(FILE *out) {
  * time, not by ticks: the ride moved the player 1185 / 1196 / 1190 units in 15 s at 30 (before), 50 (now) and a steady
  * 60 fps. MR_PACE_LATE=0: as before. */
 void display_present_plan(int vulkan) {
+    nvn_reflex_sim_end();                                  /* Reflex: the frame's own work is done */
     if (!vulkan || old_pacing()) return;
     pace_options();
     LONG64 now_n = g_vsync_n, iv = eff_interval(), prev = g_latch, due = next_due_tick(prev, iv), at = now_n + 1;

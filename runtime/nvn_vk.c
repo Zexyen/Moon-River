@@ -40,8 +40,12 @@
 #endif
 #include "nvn_front.h"
 #include "gfx_options.h"
+#include "nvn_reflex.h"                                   /* Reflex (MR_REFLEX=1): the sleep, the markers, the report */
+/* Reflex: set by vkd_device_info (nvn_vk_draw.c) when the device was created with VK_NV_low_latency2 */
+static int g_reflex_ext;
 #define P(a) ((void *)(uintptr_t)(a))                     /* guest addresses are host addresses (as in nvn_gl.c) */
 static void vkd_device_info(VkDeviceCreateInfo *di, const VkExtensionProperties *dext, uint32_t ndext);     /* nvn_vk_draw.c (included at the end) */
+static void nvn_fg_pair_report(FILE *out);               /* nvn_vk_draw.c: the generated -> real frame gap of frame generation (MR_L1) */
 static void vkd_init(void);
 static void vkd_shutdown(void);
 
@@ -230,6 +234,7 @@ static void swapchain_destroy(void) {
     wait_last_submit();                                  /* also resets the fence for the next submit */
     vkDeviceWaitIdle(V.device);
     hdr_views(0);
+    nvn_reflex_swapchain_destroyed();
     vkDestroySwapchainKHR(V.device, V.swapchain, NULL);
     V.swapchain = NULL; V.image_count = 0;
 }
@@ -275,8 +280,10 @@ static int swapchain_create(void) {
     ci.compositeAlpha = VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR;
     ci.presentMode = V.mode;
     ci.clipped = VK_TRUE;
+    ci.pNext = nvn_reflex_swapchain_chain();             /* Reflex: latencyModeEnable, only with MR_REFLEX=1 */
     r = vkCreateSwapchainKHR(V.device, &ci, NULL, &V.swapchain);
     if (r != VK_SUCCESS) vk_fatal("vkCreateSwapchainKHR", r);
+    nvn_reflex_swapchain_created(V.swapchain, ext.width, ext.height);
     V.image_count = 16;
     r = vkGetSwapchainImagesKHR(V.device, V.swapchain, &V.image_count, V.images);
     if (r != VK_SUCCESS && r != VK_INCOMPLETE) vk_fatal("vkGetSwapchainImagesKHR", r);
@@ -509,6 +516,10 @@ int nvn_vk_init(void *hwnd) {
     r = vkCreateDevice(V.gpu, &di, NULL, &V.device);
     if (r != VK_SUCCESS) vk_fatal("vkCreateDevice", r);
     vkGetDeviceQueue(V.device, V.family, 0, &V.queue);
+    if (g_reflex_ext) {                                  /* Reflex: VK_NV_low_latency2's entry points and sleep semaphore */
+        void *(*gdpa)(void *, const char *) = (void *(*)(void *, const char *))(void *)GetProcAddress(V.loader, "vkGetDeviceProcAddr");
+        if (gdpa) nvn_reflex_device_created(V.device, gdpa);
+    }
 
     /* surface format: 8-bit BGRA / RGBA UNORM, sRGB colour space (the window texture's values are shown as they are, as the OpenGL blit does) */
     VkSurfaceFormatKHR fmts[256];                         /* [moonriver] Mesa on Wayland lists 81 (9 formats in 9 colour spaces): 64 cut the HDR ones off */
@@ -637,6 +648,7 @@ void nvn_vk_shutdown(void) {
     if (!V.alive) return;
     V.alive = 0;
     vk_ok("vkDeviceWaitIdle", vkDeviceWaitIdle(V.device));
+    nvn_reflex_report(stdout);                           /* Reflex: the driver's timings, while the swapchain is alive */
     vkd_shutdown();
     if (V.swapchain) vkDestroySwapchainKHR(V.device, V.swapchain, NULL);
     vkDestroyFence(V.device, V.fence, NULL);
@@ -656,6 +668,8 @@ void nvn_vk_shutdown(void) {
 void nvn_vk_report(FILE *out) {
     fprintf(out, "nvn_vk: %lld frames presented, %lld not presented (no surface area or a failed call), swapchain made again %lld times, %lld Vulkan call failures, %lld validation messages (%s), %lld calls of operations that are not implemented\n",
             (long long)g_vk_frames, (long long)g_vk_skipped, (long long)g_vk_recreated, (long long)g_vk_errors, (long long)g_vk_messages, V.validate ? "layer on" : "layer off", (long long)g_vk_missing_calls);
+    nvn_fg_pair_report(out);
+    nvn_reflex_report(out);
 }
 
 /* ---------------------------------------------------------------- M1 self-test (MR_VK_SELFTEST=<frames>)
