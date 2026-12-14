@@ -6486,7 +6486,10 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D(tall) f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
         return 1;
     }
-    if (ny0 > -0.95f || ny1 < 0.95f || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
+    /* [issue 115] the screen-picture plane may stop short of the top or bottom edge, where the clock frame's ornament covers it
+     * (Chapter V opening, the face close-up: ny -0.91..1.26); left unwidened there, the picture is squeezed between black sides */
+    float edge = vz0 >= -1.0f && uw_has_screen_tex((int)(W + 0.5f)) ? 0.85f : 0.95f;
+    if (ny0 > -edge || ny1 < edge || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
     float scale = W / 1280.0f, sx0 = nx0 * scale, sx1 = nx1 * scale;
     int full = sx0 < -0.85f && sx1 > 0.85f && (!lock || fabsf(sx0 + sx1) < 0.30f);
     int lhalf = sx0 < -0.85f && fabsf(sx1) < 0.25f;
