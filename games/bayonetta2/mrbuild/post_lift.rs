@@ -19,6 +19,7 @@ const FUNCS_H_PROTOS: &str = r#"
 void recomps_evfix_deleted(Ctx *c, uint64_t entry);
 void recomps_evfix_slot(Ctx *c, uint64_t slot);
 void recomps_evfix_test(Ctx *c);
+int recomps_ev_owns_filter(uint64_t ev_ctx, uint64_t mgr, uint64_t active_off, uint64_t key_off);
 void recomps_prompt_ring(uint64_t at, uint32_t mask);
 int recomps_uncap_on(void);
 float recomps_uncap_min(void);
@@ -836,6 +837,28 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             return Err(format!("post_lift: f_{} entry mismatch in {}", fn_hex, fname));
         }
         ls.insert(lo + 2, call.to_string());
+    }
+
+    // ---- 1b. Event filter teardown ownership (issues #60, #80, #114) ----
+    // f_7100e26df4 clears both global event filter/lighting managers unconditionally on
+    // event exit without checking the owning 12-byte event key stored by f_7100eb05c8
+    // (+9312/+9316) and f_7100985e88 (+14092/+14096). When two events overlap across a
+    // transition (e.g. Ch. IX 0/4a02 finishing after 0/4010 starts at cutscene_fps = 60),
+    // the outgoing event wipes the incoming event's filter and blows out the scene to white.
+    {
+        let fname = file_of("7100e26df4")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(
+            ls,
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; f_7100eb05fc(c);",
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; if (recomps_ev_owns_filter(c->x[19], c->x[0], 9312ULL, 9316ULL)) f_7100eb05fc(c);",
+        )?;
+        replace_once(
+            ls,
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; f_7100985f7c(c);",
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; if (recomps_ev_owns_filter(c->x[19], c->x[0], 14092ULL, 14096ULL)) f_7100985f7c(c);",
+        )?;
     }
 
     // ---- 2. Action prompt ring angle (Finding 148) ----
@@ -1736,6 +1759,33 @@ mod tests {
         )
         .unwrap();
         assert!(lines[2].starts_with("recomps_cutscene_fps_set(c);\nL_71007b4788: ("));
+    }
+
+    #[test]
+    fn event_filter_teardown_hook_guards_both_clears() {
+        let mut lines: Vec<String> = vec![
+            "void f_7100e26df4(Ctx *c) {",
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; f_7100eb05fc(c);",
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; f_7100985f7c(c);",
+            "}",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        replace_once(
+            &mut lines,
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; f_7100eb05fc(c);",
+            "L_7100e26e1c: c->x[30] = 0x7100e26e20ULL; if (recomps_ev_owns_filter(c->x[19], c->x[0], 9312ULL, 9316ULL)) f_7100eb05fc(c);",
+        )
+        .unwrap();
+        replace_once(
+            &mut lines,
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; f_7100985f7c(c);",
+            "L_7100e26e28: c->x[30] = 0x7100e26e2cULL; if (recomps_ev_owns_filter(c->x[19], c->x[0], 14092ULL, 14096ULL)) f_7100985f7c(c);",
+        )
+        .unwrap();
+        assert!(lines[1].contains("recomps_ev_owns_filter(c->x[19], c->x[0], 9312ULL, 9316ULL)"));
+        assert!(lines[2].contains("recomps_ev_owns_filter(c->x[19], c->x[0], 14092ULL, 14096ULL)"));
     }
 
     #[test]

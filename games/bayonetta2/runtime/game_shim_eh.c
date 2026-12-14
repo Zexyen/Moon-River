@@ -790,13 +790,56 @@ static int recomps_cutscene_60_on(void) {
     return e && atoi(e) == 60;
 }
 
+/* Event filter teardown ownership check (issues #60, #80, #114).
+ * When an event starts (f_7100e25ca4 -> f_7100985e88 / f_7100eb05c8), both global
+ * managers store the 12-byte event key (kind, id, room) from event_hdr alongside their
+ * active flag: [0x71018679f0] (+14092/+14096) and [0x710186b520] (+9312/+9316).
+ * When an event tears down (f_7100e26df4), it clears both unconditionally; if an
+ * outgoing event finishes after the next event has already started (e.g. Ch. IX 0/4a02
+ * after 0/4010 at cutscene_fps = 60), it wipes the incoming event's filter and blows
+ * out the scene to white. Only clear if the manager is inactive or still owned by the
+ * ending event. RECOMPS_EVFLT_FIX=0 disables the guard for testing. */
+int recomps_ev_owns_filter(uint64_t ev_ctx, uint64_t mgr, uint64_t active_off, uint64_t key_off) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RECOMPS_EVFLT_FIX"); on = !e || atoi(e); }
+    if (!on || !mgr || !rd32(mgr + active_off)) return 1;
+    uint64_t ev = ev_ctx ? rd64(ev_ctx) : 0;
+    uint64_t hdr = ev ? rd64(ev + 8464ULL) : 0;
+    if (!hdr) return 1;
+    return rd64(mgr + key_off) == rd64(hdr) && rd32(mgr + key_off + 8ULL) == rd32(hdr + 8ULL);
+}
+
+static int recomps_other_cutscene_wants_30(void) {
+    uint64_t slots = rd64(0x7101871808ULL);
+    uint64_t cur_ptr = rd64(0x7101871840ULL);
+    uint64_t cur = cur_ptr ? rd64(cur_ptr) : 0;
+    if (!slots || !cur) return 0;
+    for (int i = 0; i < 8; i++) {
+        uint64_t s = slots + (uint64_t)i * 64ULL;
+        if (s == cur) continue;
+        if ((rd32(s) & 0x80000001u) != 1u || rd32(s + 20ULL) != 3u) continue;
+        uint64_t ev = rd64(s + 40ULL);
+        uint64_t hdr = ev ? rd64(ev + 8464ULL) : 0;
+        if (!hdr) continue;
+        int8_t num = (int8_t)rd8(hdr + 112ULL);
+        int8_t den = (int8_t)rd8(hdr + 113ULL);
+        if (den && (num / den) == 2) return 1;
+    }
+    return 0;
+}
+
 void recomps_cutscene_fps_set(Ctx *c) {
     uint32_t v = (uint32_t)c->x[0];
     if (v == 1u) {
         g_cutscene_want_30 = 1;
         if (recomps_cutscene_60_on()) c->x[0] = 0;
     } else if (v == 0u) {
-        g_cutscene_want_30 = 0;
+        if (recomps_other_cutscene_wants_30()) {
+            g_cutscene_want_30 = 1;
+            if (!recomps_cutscene_60_on()) c->x[0] = 1;
+        } else {
+            g_cutscene_want_30 = 0;
+        }
     }
 }
 
