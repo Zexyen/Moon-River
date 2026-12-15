@@ -788,6 +788,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         .chain(std::iter::once(UW_CENTRE_LAB))
         .chain(std::iter::once(UW_FOV_PERSP_LAB))
         .chain(std::iter::once(UW_FOV_FRUST_LAB))
+        .chain(std::iter::once(UW_CLOCK_SHIFT_LAB))
         .collect();
 
     let mut nrl = 0usize;
@@ -1116,6 +1117,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         .chain(std::iter::once(UW_CENTRE_LAB))
         .chain(std::iter::once(UW_FOV_PERSP_LAB))
         .chain(std::iter::once(UW_FOV_FRUST_LAB))
+        .chain(std::iter::once(UW_CLOCK_SHIFT_LAB))
         .collect();
     let mut nuw = 0usize;
     for &lab in &uw_labels {
@@ -1433,6 +1435,11 @@ const UW_HQUARTER_LABS: &[&str] = &[
 const UW_CENTRE_LAB: &str = "710097985c";
 const UW_FOV_PERSP_LAB: &str = "7100db6314";
 const UW_FOV_FRUST_LAB: &str = "7100db61f8";
+// Clock-frame quarter-piece camera (f_710091c030): when a 1:1 square dial piece is active, the game shifts the
+// camera target horizontally by (W / H - 1) * half_h before rolling -90 deg and setting aspect = 1.0f, so the
+// square crop sits flush with the left or right edge of a 16:9 frame. At non-16:9 ratios, using W / H instead
+// of 16/9 over-shifts (21:9: +220 px) or under-shifts (16:10) the subject on the quarter piece (issue #115).
+const UW_CLOCK_SHIFT_LAB: &str = "710091c71c";
 
 fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
     if lab == UW_WIDTH_LAB {
@@ -1473,6 +1480,14 @@ fn patch_uw_line(lab: &str, old: &str) -> Result<String, String> {
         }
         Ok(format!(
             "L_{}: recomps_vert_plus_fov(c, 1); {{ float t = fnan32((float)0.5); vzero(&c->v[1]); c->v[1].f[0] = t; }}   /* [uw_patch] */",
+            lab
+        ))
+    } else if lab == UW_CLOCK_SHIFT_LAB {
+        if !old.contains("c->v[8].f[0] / c->v[0].f[0]") || !old.contains("c->v[9].f[0]") {
+            return Err(format!("post_lift: unexpected clock-frame shift line at {}: {}", lab, old));
+        }
+        Ok(format!(
+            "L_{}: {{ float t = fnan32(c->v[8].f[0] / c->v[0].f[0]); vzero(&c->v[9]); c->v[9].f[0] = (recomps_uw_width() || recomps_uw_height()) ? (16.0f / 9.0f) : t; }}   /* [uw_patch] */",
             lab
         ))
     } else {
@@ -1529,6 +1544,11 @@ mod tests {
         assert!(frust_out.contains("recomps_vert_plus_fov(c, 1);"));
         assert_eq!(patch_uw_line(UW_FOV_FRUST_LAB, &frust_out).unwrap(), frust_out);
 
+        let clock_in = "L_710091c71c: { float t = fnan32(c->v[8].f[0] / c->v[0].f[0]); vzero(&c->v[9]); c->v[9].f[0] = t; }";
+        let clock_out = patch_uw_line(UW_CLOCK_SHIFT_LAB, clock_in).unwrap();
+        assert!(clock_out.contains("(16.0f / 9.0f) : t"));
+        assert_eq!(patch_uw_line(UW_CLOCK_SHIFT_LAB, &clock_out).unwrap(), clock_out);
+
         for &lab in UW_BUFFERS_LABS {
             let line = format!("L_{}: c->x[9] = (uint32_t)(0x500ULL);", lab);
             let out = patch_uw_line(lab, &line).unwrap();
@@ -1568,8 +1588,8 @@ mod tests {
         assert_eq!(
             1 + UW_BUFFERS_LABS.len() + UW_HALF_LABS.len() + UW_QUARTER_LABS.len()
                 + 1 + UW_HBUFFERS_LABS.len() + UW_HHALF_LABS.len() + UW_HQUARTER_LABS.len()
-                + 3,
-            41
+                + 4,
+            42
         );
     }
 
@@ -1580,6 +1600,7 @@ mod tests {
         assert!(patch_uw_line(UW_CENTRE_LAB, "L_710097985c: c->v[0] = c->v[1];").is_err());
         assert!(patch_uw_line(UW_FOV_PERSP_LAB, "L_7100db6314: return;").is_err());
         assert!(patch_uw_line(UW_FOV_FRUST_LAB, "L_7100db61f8: return;").is_err());
+        assert!(patch_uw_line(UW_CLOCK_SHIFT_LAB, "L_710091c71c: return;").is_err());
         assert!(patch_uw_line("710097b9fc", "L_710097b9fc: ;").is_err());
     }
 

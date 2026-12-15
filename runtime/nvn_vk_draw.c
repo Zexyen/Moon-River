@@ -6470,38 +6470,60 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
     if (vz1 - vz0 >= 0.5f * (-vz0)) return 0;
     if (!lock && vz0 < -1.0f) return 0;                 /* a scene mesh that samples the screen (water, glass) is far away */
     /* [issue 115] The clock frame's pictures: the scene so far, drawn on halves and quarters of the clock's dial (z ~0, texture
-     * coordinates as two halfs at byte 12, u along the piece's local x or y), 0.1 to 0.2 from the frame's camera, which pans,
-     * zooms and rolls over them. The picture is 16:9 on the dial but the scene is wider, so each piece is made W / 1280
-     * longer along its own u axis, about the dial's centre so that no piece grows over the one next to it: right for every
-     * piece and camera angle, where widening the projection (below, issue 71) only fits one that faces the screen upright. */
-    if (!tall && vz0 >= -1.0f && stride >= 16 && hi - lo >= 4 && u2->size <= sizeof g_uw_fx[0] && scr) {
-        double n = (double)(hi - lo), sx = 0, sy = 0, su = 0, sxx = 0, syy = 0, sxy = 0, sxu = 0, syu = 0;
+     * coordinates as two halfs at byte 12, u/v along the piece's local x or y), 0.1 to 0.2 from the frame's camera, which pans,
+     * zooms and rolls over them. Halves/full pieces are ~16:9 meshes whose scene was rendered Hor+ (wide) or Vert+ (tall);
+     * remapping their u (wide) or v (tall) to the middle 16:9 keeps exact 1:1 proportions and position without growing the
+     * semicircle past the circular dial rim (visible at 32:9 / 16:10) or across a neighbour piece. Quarter pieces are ~1:1
+     * square meshes whose scene is rendered by the game at aspect = 1.0f (f_710091c030), so they already have the right
+     * proportions and must stay untouched. */
+    if (vz0 >= -1.0f && stride >= 16 && hi - lo >= 4 && scr) {
+        double n = (double)(hi - lo), sx = 0, sy = 0, su = 0, sv = 0, sxx = 0, syy = 0, sxy = 0, sxu = 0, syu = 0, sxv = 0, syv = 0;
         int ok = 1;
         for (uint64_t i = lo; i < hi; i++) {
             const uint8_t *vb = (const uint8_t *)P(R.vbuf[0].addr) + i * stride;
             const float *v = (const float *)vb;
-            uint16_t hu; memcpy(&hu, vb + 12, 2);
-            float uu = tex_half_to_float(hu);
-            if (uu < -0.01f || uu > 1.01f || fabsf(v[2]) > 0.01f) { ok = 0; break; }
-            sx += v[0]; sy += v[1]; su += uu; sxx += (double)v[0] * v[0]; syy += (double)v[1] * v[1]; sxy += (double)v[0] * v[1]; sxu += (double)v[0] * uu; syu += (double)v[1] * uu;
+            uint16_t hu, hv; memcpy(&hu, vb + 12, 2); memcpy(&hv, vb + 14, 2);
+            float uu = tex_half_to_float(hu), vv = tex_half_to_float(hv);
+            if (uu < -0.01f || uu > 1.01f || vv < -0.01f || vv > 1.01f || fabsf(v[2]) > 0.01f) { ok = 0; break; }
+            sx += v[0]; sy += v[1]; su += uu; sv += vv;
+            sxx += (double)v[0] * v[0]; syy += (double)v[1] * v[1]; sxy += (double)v[0] * v[1];
+            sxu += (double)v[0] * uu; syu += (double)v[1] * uu;
+            sxv += (double)v[0] * vv; syv += (double)v[1] * vv;
         }
-        double cxx = sxx - sx * sx / n, cyy = syy - sy * sy / n, cxy = sxy - sx * sy / n, cxu = sxu - sx * su / n, cyu = syu - sy * su / n;
+        double cxx = sxx - sx * sx / n, cyy = syy - sy * sy / n, cxy = sxy - sx * sy / n;
+        double cxu = sxu - sx * su / n, cyu = syu - sy * su / n;
+        double cxv = sxv - sx * sv / n, cyv = syv - sy * sv / n;
         double det = cxx * cyy - cxy * cxy;
         if (ok && det > 1e-12) {
             double gx = (cxu * cyy - cyu * cxy) / det, gy = (cyu * cxx - cxu * cxy) / det;      /* u = u0 + gx x + gy y, least squares */
-            int ax = fabs(gx) > 4.0 * fabs(gy) ? 0 : fabs(gy) > 4.0 * fabs(gx) ? 1 : -1;
+            double hx = (cxv * cyy - cyv * cxy) / det, hy = (cyv * cxx - cxv * cxy) / det;      /* v = v0 + hx x + hy y */
+            double gu = hypot(gx, gy), gv = hypot(hx, hy);
+            double mesh_asp = gu > 1e-6 ? gv / gu : 0.0;
+            int ax = tall
+                ? (fabs(hx) > 4.0 * fabs(hy) ? 0 : fabs(hy) > 4.0 * fabs(hx) ? 1 : -1)
+                : (fabs(gx) > 4.0 * fabs(gy) ? 0 : fabs(gy) > 4.0 * fabs(gx) ? 1 : -1);
             if (ax >= 0) {
-                float sc = W / 1280.0f;
-                uint8_t tmp[256];
-                memcpy(tmp, M, (size_t)u2->size);
-                float *T = (float *)tmp;
-                for (int r = 0; r < 3; r++) T[r * 4 + ax] *= sc;
-                uint8_t *p = g_uw_fx[g_uw_fxn++ & 4095];
-                uw_write_cached(p, tmp, (size_t)u2->size);
-                g_uw_keep = *u2; g_uw_on = 1 + 2;
-                R.ubo[0][2].addr = (uint64_t)(uintptr_t)p;
-                if (uw_log_on()) { static int k; if (k++ < 40) printf("UW3D(picture) f%lld vs#%d fs#%d n %d axis %c scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, (int)(hi - lo), ax ? 'y' : 'x', sc); }
-                return 1;
+                if (mesh_asp > 0.5 && mesh_asp < 1.35) {
+                    if (uw_log_on()) { static int k; if (k++ < 40) printf("UW3D(picture%s) f%lld vs#%d fs#%d n %d asp %.3f (square, keep)\n", tall ? ",tall" : "", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, (int)(hi - lo), mesh_asp); }
+                    return 0;
+                }
+                size_t nb = (size_t)(hi - lo) * stride;
+                if (nb <= sizeof g_uw_vtx) {
+                    float sc = tall ? H / 720.0f : W / 1280.0f;
+                    size_t uv_off = tall ? 14 : 12;
+                    uint8_t vt[sizeof g_uw_vtx];
+                    memcpy(vt, (const uint8_t *)P(R.vbuf[0].addr) + lo * stride, nb);
+                    for (size_t o = uv_off; o < nb; o += stride) {
+                        uint16_t h; memcpy(&h, vt + o, 2);
+                        h = tex_float_to_half(0.5f + (tex_half_to_float(h) - 0.5f) / sc);
+                        memcpy(vt + o, &h, 2);
+                    }
+                    uw_write_cached(g_uw_vtx, vt, nb);
+                    g_uw_vkeep = R.vbuf[0]; g_uw_von = 1; g_uw_vlo = (int64_t)lo;
+                    R.vbuf[0].addr = (uint64_t)(uintptr_t)g_uw_vtx; R.vbuf[0].size = nb;
+                    if (uw_log_on()) { static int k; if (k++ < 40) printf("UW3D(picture%s) f%lld vs#%d fs#%d n %d asp %.3f uv-crop %.4f\n", tall ? ",tall" : "", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, (int)(hi - lo), mesh_asp, 1.0f / sc); }
+                    return 1;
+                }
             }
         }
     }
