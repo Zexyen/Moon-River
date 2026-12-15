@@ -22,6 +22,7 @@ void recomps_evfix_test(Ctx *c);
 int recomps_evflt_owns(uint64_t ev7264, uint64_t mgr, uint64_t owner_off);
 int recomps_evflt_active(void);
 int recomps_evflt_other_cutscene(uint64_t ev);
+int recomps_evflt_defer_start(uint64_t slot);
 void recomps_prompt_ring(uint64_t at, uint32_t mask);
 int recomps_uncap_on(void);
 float recomps_uncap_min(void);
@@ -876,6 +877,25 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             ls,
             "L_7100eb7838: (",
             "if ((uint32_t)c->x[0] == 2 && !recomps_evflt_active()) c->x[0] = 1;\nL_7100eb7838: (",
+        )?;
+    }
+    // Also defer a kind-0 real-time cutscene's state 2 -> 3 start while another kind-0 cutscene is still
+    // tearing down (issue #114): at cutscene_fps = 60, 0/4010 starts one update before 0/4a02 finishes,
+    // while 0/4a02 still has Bayonetta hidden (obj+1268 bit 2), so 0/4010's f_71009b0b44 saves "hidden"
+    // into obj+1441 bit 3 and 0/4a02's f_71009b0bc8 skips unhiding her, leaving her invisible for 0/4010.
+    {
+        let fname = file_of("7100e19d80")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(
+            ls,
+            "L_7100e19e18: ",
+            "if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19e50;\nL_7100e19e18: ",
+        )?;
+        replace_once(
+            ls,
+            "L_7100e19ec8: ",
+            "if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19ef8;\nL_7100e19ec8: ",
         )?;
     }
 
@@ -1964,5 +1984,26 @@ mod tests {
         )
         .unwrap();
         assert!(flt[1].starts_with("if ((uint32_t)c->x[0] == 2 && !recomps_evflt_active()) c->x[0] = 1;\nL_7100eb7838: ("));
+        let mut st: Vec<String> = vec![
+            "L_7100e19e18: c->x[8] = (uint32_t)((uint32_t)c->x[8] & 0xfffffffdULL);",
+            "L_7100e19ec8: c->x[8] = (uint32_t)((uint32_t)c->x[8] & 0xfffffffdULL);",
+        ]
+        .into_iter()
+        .map(String::from)
+        .collect();
+        replace_once(
+            &mut st,
+            "L_7100e19e18: ",
+            "if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19e50;\nL_7100e19e18: ",
+        )
+        .unwrap();
+        replace_once(
+            &mut st,
+            "L_7100e19ec8: ",
+            "if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19ef8;\nL_7100e19ec8: ",
+        )
+        .unwrap();
+        assert!(st[0].starts_with("if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19e50;\nL_7100e19e18: "));
+        assert!(st[1].starts_with("if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19ef8;\nL_7100e19ec8: "));
     }
 }
