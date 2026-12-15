@@ -400,6 +400,41 @@ int recomps_evflt_other_cutscene(uint64_t ev) {
     uint32_t active = rd32(em + 8ULL);
     return active > (rd32(ev + 8448ULL) == 0u ? 1u : 0u);
 }
+/* Defer starting a kind-0 real-time cutscene while another kind-0 cutscene is still in state 3
+ * (issue #114): at cutscene_fps = 60, Ch. IX's 0/4010 starts one update before 0/4a02 finishes
+ * tearing down. Because 0/4a02 hides Bayonetta (obj+1268 bit 2), 0/4010's f_71009b0b44 sees her
+ * hidden and sets obj+1441 bit 3 ("was hidden"), so 0/4a02's f_71009b0bc8 skips unhiding her on
+ * the next update, leaving Bayonetta invisible for all of 0/4010 (and deleting shared actors like
+ * f0178 out from under 0/4010). Waiting until the outgoing kind-0 cutscene finishes its teardown
+ * (bounded to 16 updates so it can never stall) restores the console's non-overlapping handoff.
+ * RECOMPS_EVDEFER_FIX=0 disables only this guard for A/B testing. */
+int recomps_evflt_defer_start(uint64_t slot) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RECOMPS_EVDEFER_FIX"); on = e ? atoi(e) : evflt_fix_on(); }
+    if (!on || !slot || rd32(slot + 4ULL) != 0u) return 0;
+    uint64_t ev[72];
+    int n = evfix_events(ev, 72);
+    int other_running = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t s = ev[i];
+        if (!s || s == slot) continue;
+        if ((rd32(s) & 0x80000001u) != 1u) continue;
+        if (rd32(s + 4ULL) != 0u) continue;
+        if (rd32(s + 20ULL) == 3u && rd64(s + 40ULL) != 0ULL) {
+            other_running = 1;
+            break;
+        }
+    }
+    static uint64_t wait_slot;
+    static unsigned wait_count;
+    if (!other_running) {
+        if (wait_slot == slot) { wait_slot = 0; wait_count = 0; }
+        return 0;
+    }
+    if (wait_slot != slot) { wait_slot = slot; wait_count = 0; }
+    if (++wait_count > 16u) return 0;
+    return 1;
+}
 
 /* ============================================================================
  * 2. Action prompt ring angle (Finding 148)
