@@ -362,6 +362,80 @@ void recomps_evfix_test(Ctx *c) {
     ev = -1;
 }
 
+/* Overlapping cutscene teardown safety (issues #60, #80, #114).
+ * When an outgoing event finishes on the update after the next cutscene has already started
+ * (as happens at 60 fps between Chapter IX's event 4a02 and event 4010, or whenever a background
+ * event ends during a cutscene), its teardown (0x7100e26b28 -> 0x7100e26df4) unconditionally
+ * calls 0x7100eb05fc([0x710186b520]) and 0x7100985f7c([0x71018679f0]), clearing
+ * StageFilterMgr+14092 and wiping the new cutscene's filter/light tracks even though the manager
+ * already holds the new cutscene's (kind, id, room) key at +9316/+14096. With +14092 == 0 while
+ * 0x7100e1abd4() == 2, neither 0x7100eb77e0 nor 0x7100984e3c -> 0x7100eb7e24 ever calls
+ * 0x7100eb78d0(FilterManager) to reset FilterManager+1248 back to 1.0, so per-frame
+ * multiplicative flashes (0x7100eb7a20, lightning in event 4010) compound exponentially to white.
+ * 0x7100e26b28 also calls 0x71007b4788(0) unconditionally, clearing 30 fps / whole-step state
+ * while the incoming cutscene is still active. RECOMPS_EVFLT_FIX=0 restores the game's own. */
+static int evflt_fix_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("RECOMPS_EVFLT_FIX"); v = !e || atoi(e); }
+    return v;
+}
+int recomps_evflt_owns(uint64_t ev7264, uint64_t mgr, uint64_t owner_off) {
+    if (!evflt_fix_on() || !ev7264 || !mgr) return 1;
+    uint64_t ev = rd64(ev7264);
+    if (!ev) return 1;
+    uint64_t key = rd64(ev + 8464ULL);
+    if (!key) key = ev + 8448ULL;
+    return rd64(key) == rd64(mgr + owner_off) &&
+           rd32(key + 8ULL) == rd32(mgr + owner_off + 8ULL);
+}
+int recomps_evflt_active(void) {
+    if (!evflt_fix_on()) return 1;
+    uint64_t sf = rd64(0x71018679f0ULL);
+    return sf && rd32(sf + 14092ULL) != 0;
+}
+int recomps_evflt_other_cutscene(uint64_t ev) {
+    if (!evflt_fix_on() || !ev) return 0;
+    uint64_t em = rd64(0x71018717e8ULL);
+    if (!em) return 0;
+    uint32_t active = rd32(em + 8ULL);
+    return active > (rd32(ev + 8448ULL) == 0u ? 1u : 0u);
+}
+/* Defer starting a kind-0 real-time cutscene while another kind-0 cutscene is still in state 3
+ * (issue #114): at cutscene_fps = 60, Ch. IX's 0/4010 starts one update before 0/4a02 finishes
+ * tearing down. Because 0/4a02 hides Bayonetta (obj+1268 bit 2), 0/4010's f_71009b0b44 sees her
+ * hidden and sets obj+1441 bit 3 ("was hidden"), so 0/4a02's f_71009b0bc8 skips unhiding her on
+ * the next update, leaving Bayonetta invisible for all of 0/4010 (and deleting shared actors like
+ * f0178 out from under 0/4010). Waiting until the outgoing kind-0 cutscene finishes its teardown
+ * (bounded to 16 updates so it can never stall) restores the console's non-overlapping handoff.
+ * RECOMPS_EVDEFER_FIX=0 disables only this guard for A/B testing. */
+int recomps_evflt_defer_start(uint64_t slot) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RECOMPS_EVDEFER_FIX"); on = e ? atoi(e) : evflt_fix_on(); }
+    if (!on || !slot || rd32(slot + 4ULL) != 0u) return 0;
+    uint64_t ev[72];
+    int n = evfix_events(ev, 72);
+    int other_running = 0;
+    for (int i = 0; i < n; i++) {
+        uint64_t s = ev[i];
+        if (!s || s == slot) continue;
+        if ((rd32(s) & 0x80000001u) != 1u) continue;
+        if (rd32(s + 4ULL) != 0u) continue;
+        if (rd32(s + 20ULL) == 3u && rd64(s + 40ULL) != 0ULL) {
+            other_running = 1;
+            break;
+        }
+    }
+    static uint64_t wait_slot;
+    static unsigned wait_count;
+    if (!other_running) {
+        if (wait_slot == slot) { wait_slot = 0; wait_count = 0; }
+        return 0;
+    }
+    if (wait_slot != slot) { wait_slot = slot; wait_count = 0; }
+    if (++wait_count > 16u) return 0;
+    return 1;
+}
+
 /* ============================================================================
  * 2. Action prompt ring angle (Finding 148)
  * ============================================================================ */
