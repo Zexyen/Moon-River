@@ -60,6 +60,9 @@ void recomps_rebind_action(Ctx *c, int for_p1);
 void recomps_rebind_guide_entry(Ctx *c);
 void recomps_rebind_combo_id(Ctx *c);
 void recomps_mouse_cam(Ctx *c, int site);
+uint32_t recomps_sf_override(uint64_t player, uint32_t mode);
+uint32_t recomps_sf_vis_mode(uint64_t player, uint64_t slot, uint32_t mode);
+uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle);
 "#;
 
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
@@ -1205,6 +1208,28 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             .ok_or_else(|| format!("post_lift: mouse_cam site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
         ls[i] = patch_hook_line(lab, body, hook, after, "mouse_cam", &ls[i])?;
     }
+    for &(fn_hex, lab, body, hook, after) in SF_HOOK_SITES {
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        let (lo, hi) = func_range(ls, fn_hex)?;
+        let pfx = format!("L_{}:", lab);
+        let i = (lo..hi)
+            .find(|&k| ls[k].starts_with(&pfx))
+            .ok_or_else(|| format!("post_lift: sf_gun site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
+        ls[i] = patch_hook_line(lab, body, hook, after, "sf_gun", &ls[i])?;
+    }
+    for &(fn_hex, lab) in SF_OVERRIDE_SITES {
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        let (lo, hi) = func_range(ls, fn_hex)?;
+        let pfx = format!("L_{}:", lab);
+        let i = (lo..hi)
+            .find(|&k| ls[k].starts_with(&pfx))
+            .ok_or_else(|| format!("post_lift: sf_gun override site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
+        ls[i] = patch_sf_override_line(lab, &ls[i])?;
+    }
 
     // Write modified c_*.c files (c_*.c uses per-file minimal declarations instead of funcs.h,
     // so declare the post_lift runtime helpers directly in every modified file)
@@ -1230,7 +1255,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
     }
 
     log(format!(
-        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites)",
+        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites, sf_gun {} sites)",
         modified.len(),
         nticks,
         nrl,
@@ -1241,6 +1266,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         nach,
         nrebind,
         MOUSE_CAM_SITES.len(),
+        SF_HOOK_SITES.len() + SF_OVERRIDE_SITES.len(),
     ));
     Ok(())
 }
@@ -1346,6 +1372,119 @@ const MOUSE_CAM_SITES: &[(&str, &str, &str, &str, bool)] = &[
         false,
     ),
 ];
+
+/// Scarborough Fair (wp0020 / 0x30020) backup-gun override fix (issue #127, game_shim_eh.c):
+///   - f_710002e418 (L_710002e548): weapon visibility override mode read from player[0x4b64]
+///   - f_7100038f4c (L_71000390ac, L_7100039184): Charge Shot VFX handle read from player+12088 (Set 2)
+///   - f_710004bbcc (L_710004d2ec): scripted action VFX handle read from player+12088 (Set 2)
+const SF_HOOK_SITES: &[(&str, &str, &str, &str, bool)] = &[
+    (
+        "710002e418",
+        "710002e548",
+        "{  uint64_t a = c->x[8] + 0ULL; c->x[8] = (uint64_t)(rd32(a));  }",
+        "c->x[8] = recomps_sf_vis_mode(c->x[19], c->x[24], (uint32_t)c->x[8]);",
+        true,
+    ),
+    (
+        "7100038f4c",
+        "71000390ac",
+        "{  uint64_t a = c->x[19] + 12088ULL; c->x[9] = (uint64_t)(rd32(a));  }",
+        "c->x[9] = recomps_sf_hand_handle(c->x[19], (uint32_t)c->x[9]);",
+        true,
+    ),
+    (
+        "7100038f4c",
+        "7100039184",
+        "{  uint64_t a = c->x[19] + 12088ULL; c->x[9] = (uint64_t)(rd32(a));  }",
+        "c->x[9] = recomps_sf_hand_handle(c->x[19], (uint32_t)c->x[9]);",
+        true,
+    ),
+    (
+        "710004bbcc",
+        "710004d2ec",
+        "{  uint64_t a = c->x[19] + 12088ULL; c->x[9] = (uint64_t)(rd32(a));  }",
+        "c->x[9] = recomps_sf_hand_handle(c->x[19], (uint32_t)c->x[9]);",
+        true,
+    ),
+];
+
+/// Every non-zero Pl0000 store to player[0x4b64] (backup handgun override mode: 1 = hands, 2 = hands & feet).
+/// Wrapping the stored value with recomps_sf_override(c->x[19], val) keeps both visibility and bullet/muzzle/SFX
+/// selection on the active Scarborough Fair set without disturbing any other weapon or character.
+const SF_OVERRIDE_SITES: &[(&str, &str)] = &[
+    ("710004bbcc", "710004cb00"),
+    ("71000b2bc0", "71000b3320"),
+    ("71000c1670", "71000c16e8"),
+    ("71000ce47c", "71000ce4d0"),
+    ("71000cfc7c", "71000cfcc8"),
+    ("71000d0e98", "71000d0ee4"),
+    ("71000d2184", "71000d21bc"),
+    ("71000d297c", "71000d29b4"),
+    ("71000d3260", "71000d329c"),
+    ("71000d597c", "71000d5a68"),
+    ("71000d7018", "71000d7078"),
+    ("71000e40bc", "71000e412c"),
+    ("71000e5e74", "71000e5f30"),
+    ("71000ea190", "71000ea260"),
+    ("71000edd4c", "71000edec8"),
+    ("71000edd4c", "71000ee0f4"),
+    ("71000edd4c", "71000ee730"),
+    ("71000f4ae8", "71000f4b1c"),
+    ("71000fe364", "71000fe3e0"),
+    ("71000ff064", "71000ff804"),
+    ("71001087f0", "7100108860"),
+    ("710010d0d8", "710010d128"),
+    ("7100112a80", "7100112b44"),
+    ("7100116738", "7100116768"),
+    ("710011f174", "710011f1e0"),
+    ("7100120120", "710012018c"),
+    ("7100120cc8", "7100120d54"),
+    ("7100121054", "71001210a4"),
+    ("7100126bec", "7100126d34"),
+    ("710013030c", "7100130364"),
+    ("710013d308", "710013d360"),
+    ("710013e628", "710013e680"),
+    ("710013f530", "710013f590"),
+    ("71001569d8", "7100156a50"),
+    ("710015c108", "710015c150"),
+    ("710015e434", "710015e474"),
+    ("710015e6ac", "710015e6ec"),
+    ("710015ed04", "710015ee70"),
+    ("710015f9fc", "710015fa74"),
+    ("7100161a00", "7100161a80"),
+    ("7100164aa0", "7100164adc"),
+    ("7100164cd4", "7100164d0c"),
+    ("71001652b8", "7100165318"),
+    ("7100167b90", "7100167be8"),
+    ("7100169950", "710016999c"),
+    ("710016af54", "710016afa4"),
+    ("710016b600", "710016b638"),
+    ("710016bd10", "710016bd50"),
+];
+
+fn patch_sf_override_line(lab: &str, old: &str) -> Result<String, String> {
+    let err = || format!("post_lift: unexpected sf_gun override line at L_{}: {}", lab, old);
+    let mark = "   /* [sf_gun] */";
+    if old.starts_with(&format!("L_{}: ", lab)) && old.ends_with(mark) && old.contains("recomps_sf_override(c->x[19], ") {
+        return Ok(old.to_string());
+    }
+    let needle = "wr32(a, (uint32_t)c->x[";
+    let pos = old.find(needle).ok_or_else(err)?;
+    let rest = &old[pos + needle.len()..];
+    let end = rest.find("]);").ok_or_else(err)?;
+    let reg = &rest[..end];
+    if reg.is_empty() || !reg.bytes().all(|b| b.is_ascii_digit()) {
+        return Err(err());
+    }
+    let mut out = String::with_capacity(old.len() + 48);
+    out.push_str(&old[..pos]);
+    out.push_str("wr32(a, recomps_sf_override(c->x[19], (uint32_t)c->x[");
+    out.push_str(reg);
+    out.push_str("]));");
+    out.push_str(&rest[end + 3..]);
+    out.push_str(mark);
+    Ok(out)
+}
 
 /// Live achievement evaluation sites (after save_obj state mutations):
 ///   - f_7100d943b4: chapter record clear / Play History commit (writes slot + 68 = 3)
@@ -2026,5 +2165,45 @@ mod tests {
         .unwrap();
         assert!(st[0].starts_with("if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19e50;\nL_7100e19e18: "));
         assert!(st[1].starts_with("if (recomps_evflt_defer_start(c->x[19])) goto L_7100e19ef8;\nL_7100e19ec8: "));
+    }
+
+    #[test]
+    fn sf_gun_override_and_vis_hooks() {
+        let a = "L_71000b3320: {  uint64_t a = c->x[24] + 0ULL; wr32(a, (uint32_t)c->x[8]);  }";
+        let p = patch_sf_override_line("71000b3320", a).unwrap();
+        assert_eq!(
+            p,
+            "L_71000b3320: {  uint64_t a = c->x[24] + 0ULL; wr32(a, recomps_sf_override(c->x[19], (uint32_t)c->x[8]));  }   /* [sf_gun] */"
+        );
+        // idempotent on already-patched line
+        assert_eq!(patch_sf_override_line("71000b3320", &p).unwrap(), p);
+
+        let b = "L_710004cb00: {  uint64_t a = c->x[19] + ((uint64_t)c->x[8]); wr32(a, (uint32_t)c->x[9]);  }";
+        assert_eq!(
+            patch_sf_override_line("710004cb00", b).unwrap(),
+            "L_710004cb00: {  uint64_t a = c->x[19] + ((uint64_t)c->x[8]); wr32(a, recomps_sf_override(c->x[19], (uint32_t)c->x[9]));  }   /* [sf_gun] */"
+        );
+        // rejects zero store
+        assert!(patch_sf_override_line(
+            "710004ce5c",
+            "L_710004ce5c: {  uint64_t a = c->x[19] + ((uint64_t)c->x[8]); wr32(a, 0U);  }"
+        )
+        .is_err());
+
+        let vis = patch_hook_line(
+            "710002e548",
+            SF_HOOK_SITES[0].2,
+            SF_HOOK_SITES[0].3,
+            SF_HOOK_SITES[0].4,
+            "sf_gun",
+            "L_710002e548: {  uint64_t a = c->x[8] + 0ULL; c->x[8] = (uint64_t)(rd32(a));  }",
+        )
+        .unwrap();
+        assert!(vis.contains("c->x[8] = recomps_sf_vis_mode(c->x[19], c->x[24], (uint32_t)c->x[8]);"));
+        assert_eq!(
+            patch_hook_line("710002e548", SF_HOOK_SITES[0].2, SF_HOOK_SITES[0].3, SF_HOOK_SITES[0].4, "sf_gun", &vis)
+                .unwrap(),
+            vis
+        );
     }
 }
