@@ -1144,3 +1144,51 @@ void recomps_rebind_combo_id(Ctx *c) {
     if (!rb_valid(r)) return;
     c->x[8] = rb_btn_id(r, (uint32_t)c->x[8]);
 }
+
+/* ============================================================================
+ * Scarborough Fair (wp0020 / 0x30020) backup-gun override fix (issue #127)
+ * ============================================================================
+ * Pl0000 spawns a hidden Set 2 backup handgun slot (handles at player+12088/12092)
+ * hardcoded to Love Is Blue (wp0000) so the dedicated Shoot button and scripted
+ * gun actions work even when melee weapons are equipped. Those actions set
+ * player[0x4b64] = 1 (hands) or 2 (hands & feet) unconditionally without checking
+ * if Scarborough Fair is already equipped. Suppress the Set 2 override only when
+ * the active set's slot actually holds Scarborough Fair (0x30020); every other
+ * weapon, character, and costume stays untouched. RECOMPS_SF_GUN_FIX=0 disables. */
+static int sf_gun_fix_on(void) {
+    static int v = -1;
+    if (v < 0) { const char *e = getenv("RECOMPS_SF_GUN_FIX"); v = !e || atoi(e); }
+    return v;
+}
+static int sf_slot_equipped(uint64_t player, uint32_t slot) {
+    if (!sf_gun_fix_on() || !player || slot > 1u) return 0;
+    uint32_t set = rd32(player + 10592ULL);
+    if (set >= 2u) return 0;
+    if (rd32(player + 12072ULL + (uint64_t)set * 8ULL + (uint64_t)slot * 4ULL) == 0u) return 0;
+    uint64_t ctrl = player + 0x2fa0ULL + (uint64_t)set * 0x940ULL + (uint64_t)slot * 0x4a0ULL;
+    return rd32(ctrl + 128ULL) != 0u && rd32(ctrl + 488ULL) == 0x30020u;
+}
+uint32_t recomps_sf_override(uint64_t player, uint32_t mode) {
+    if (mode == 1u) {
+        return sf_slot_equipped(player, 0u) ? 0u : 1u;
+    }
+    if (mode == 2u) {
+        int h = sf_slot_equipped(player, 0u);
+        int f = sf_slot_equipped(player, 1u);
+        if (h && f) return 0u;
+        if (!h && f) return 1u;
+        return 2u;
+    }
+    return mode;
+}
+uint32_t recomps_sf_vis_mode(uint64_t player, uint64_t slot, uint32_t mode) {
+    if (slot == 0ULL && (mode == 1u || mode == 2u) && sf_slot_equipped(player, 0u)) return 0u;
+    if (slot == 1ULL && mode == 2u && sf_slot_equipped(player, 1u)) return 0u;
+    return mode;
+}
+uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle) {
+    if (!sf_slot_equipped(player, 0u)) return set2_handle;
+    uint32_t set = rd32(player + 10592ULL);
+    uint32_t h = rd32(player + 12072ULL + (uint64_t)set * 8ULL);
+    return h ? h : set2_handle;
+}
