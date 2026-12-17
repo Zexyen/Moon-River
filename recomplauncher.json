@@ -204,6 +204,17 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics",
+      "help": "Sets internal resolution, shadow resolution, HUD upscaling, ambient occlusion, debanding and model detail together. Each setting can still be changed on its own afterward.",
+      "choices": [
+        { "label": "Low", "set": { "resolution_scale": "0.5", "shadow_scale": "1", "hud_upscale": "off", "ambient_occlusion": "off", "deband": "off", "model_lod": "game" } },
+        { "label": "Medium", "set": { "resolution_scale": "1.0", "shadow_scale": "1", "hud_upscale": "off", "ambient_occlusion": "off", "deband": "on", "model_lod": "game" } },
+        { "label": "High", "set": { "resolution_scale": "1.5", "shadow_scale": "2", "hud_upscale": "2x", "ambient_occlusion": "on", "deband": "on", "model_lod": "highest" } },
+        { "label": "Ultra", "set": { "resolution_scale": "2.0", "shadow_scale": "4", "hud_upscale": "4x", "ambient_occlusion": "on", "deband": "on", "model_lod": "highest" } }
+      ],
+      "defaults": { "resolution_scale": "1.0", "shadow_scale": "1", "hud_upscale": "off", "ambient_occlusion": "off", "deband": "on", "model_lod": "game" }
+    },
+    {
       "id": "resolution_scale", "label": "Internal resolution", "group": "Graphics",
       "help": "What the game renders at. 720p is the console's docked size.",
       "choices": [
