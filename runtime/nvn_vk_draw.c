@@ -8298,16 +8298,17 @@ static void prep_first_hold(LONG64 frame) {
         g_prep_urgent = 1;
         WakeAllConditionVariable(&g_jq_cv);
         LONG64 dn = g_pq_done, qd = g_pq_queued, left_files = g_prep_nfiles - g_prep_read;
+        LONG64 tot = g_prep_total > qd ? g_prep_total : qd + left_files * 90;
         double el = (double)(tk() - t0) / (double)fq.QuadPart, f;
-        /* the store (reading data.arc) is the first tenth; then jobs done of jobs known + about 90 a file not read yet */
+        /* the store (reading game data) is the first tenth; then jobs done of total stages */
         if (st == 5 || !g_prep_nfiles) f = 0.10 * (double)g_store_pct / 100.0;
-        else f = 0.10 + 0.90 * (qd > 0 ? (double)dn / (double)(qd + left_files * 90) : 0.0);
+        else f = 0.10 + 0.90 * (tot > 0 ? (double)dn / (double)tot : 0.0);
         if (f > 0.999) f = 0.999;
         int pct = (int)(f * 100.0), eta = f > 0.03 && el > 3 ? (int)(el * (1.0 - f) / f) : -1;
-        pcmenu_prep_show(pct, (long long)dn, (long long)(qd + left_files * 90), eta, st == 5 || !g_prep_nfiles, info);
+        pcmenu_prep_show(pct, (long long)dn, (long long)tot, eta, st == 5 || !g_prep_nfiles, info);
         pcm_upload(1);                                 /* its pixels into the staging buffer (render thread, as here) */
         present_progress((float)f);
-        if (tk() - tlog > 10 * fq.QuadPart) { tlog = tk(); printf("nvn_vk_prep: first-run screen: %d %%, %lld of about %lld stages, %.0f s so far, about %d s left\n", pct, (long long)dn, (long long)(qd + left_files * 90), el, eta); fflush(stdout); }
+        if (tk() - tlog > 10 * fq.QuadPart) { tlog = tk(); printf("nvn_vk_prep: first-run screen: %d %%, %lld of about %lld stages, %.0f s so far, about %d s left\n", pct, (long long)dn, (long long)tot, el, eta); fflush(stdout); }
         Sleep(100);
     }
     g_prep_urgent = 0;
@@ -8353,7 +8354,8 @@ static void vk_present2(void *arg, int progress) {
     g_ovl.thick = 0;
     if ((g_prep_state == 5 || g_prep_state == 1) && !fight_recent()) {
         g_ovl.thick = 4;
-        g_ovl.frac = g_prep_state == 5 ? (float)g_store_pct / 100.0f : g_prep_nfiles ? (float)g_pq_done / (float)(g_pq_queued > 0 ? g_pq_queued + (LONG64)(g_prep_nfiles - g_prep_read) * 90 : 1) : 0;      /* about 90 variations a file */
+        LONG64 tot = g_prep_total > g_pq_queued ? g_prep_total : g_pq_queued + (LONG64)(g_prep_nfiles - g_prep_read) * 90;
+        g_ovl.frac = g_prep_state == 5 ? (float)g_store_pct / 100.0f : g_prep_nfiles ? (float)g_pq_done / (float)(tot > 0 ? tot : 1) : 0;
     }
     g_render_tid = GetCurrentThreadId();
     if (g_skip_fr_n) { g_skip_frames++; printf("nvn_vk_skipf: frame %lld (%s): %lld draws left out (shader_wait = skip)\n", (long long)frame, g_in_fight ? "fight" : "no fight", (long long)g_skip_fr_n); g_skip_fr_n = 0; }

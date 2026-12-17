@@ -109,7 +109,7 @@ static const char *const k_default_ini =
 "shader_wait = hold\r\n"
 "\r\n"
 "; shader_prepare = first_run | background | off      (Vulkan)\r\n"
-";   Every shader of the game (shader.dat and the effect shaders, about 8,000 stages) is compiled ahead into ..\\cache\\vk.\r\n"
+";   Every shader of the game (shader.dat, shader2.dat and shadereff.dat, about 2,000 stages) is compiled ahead into ..\\cache\\vk.\r\n"
 ";   first_run: the first start on a GPU / driver shows PREPARING SHADERS NN % until it is done (once; ~20 s on 16 threads);\r\n"
 ";   background or off: no screen, prepared while the game runs at low priority (MR_VK_PREP=0 skips it).\r\n"
 "shader_prepare = first_run\r\n"
