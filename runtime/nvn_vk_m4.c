@@ -2799,7 +2799,7 @@ static int cont_walk(uint64_t base, uint64_t size, int tag, int *njobs, uint64_t
     for (int v = 0; v < nvar; v++) {
         SSrc s[3];
         int has[3] = {0, 0, 0}, bad = 0;
-        for (int pi = 2; pi >= 0 && !has[0] && !has[2]; pi--) {      /* binary program first */
+        for (int pi = 2; pi >= 0 && !has[0] && !has[1] && !has[2]; pi--) {      /* binary program first */
             uint64_t prog = g64(vars + (uint64_t)v * 0x40 + voff[pi]);
             prog = CW_RB(prog);
             if (prog && prog < size) prog += base;
@@ -2828,7 +2828,7 @@ static int cont_walk(uint64_t base, uint64_t size, int tag, int *njobs, uint64_t
                 s[k] = one; has[k] = 1;
             }
         }
-        if (bad || (!has[0] && !has[2])) continue;
+        if (bad || (!has[0] && !has[2] && !(tag < 0 && has[1]))) continue;
         if (tag == -3) {                           /* session 10: the index only (which code belongs to which container file) */
             uint64_t hk[3] = {0, 0, 0};
             for (int i = 0; i < 3; i++) if (has[i]) { hk[i] = ssrc_hb(&s[i]); if (i < 2 && (!g_pix_lo || (uint64_t)(uintptr_t)s[i].code < g_pix_lo)) g_pix_lo = (uint64_t)(uintptr_t)s[i].code; }
@@ -3003,8 +3003,12 @@ static char g_prep_marker[240];
 static int g_prep_marked;
 static void pcache_save(void);
 static volatile int g_store_pct;
+static volatile LONG64 g_prep_total;
 #include "hostrt.h"
 #include "nvn_vk_store.c"                          /* the game's folder: its shader containers into the store (vks_build_pkz) */
+#ifndef VKS_SOURCE_FILE
+#define VKS_SOURCE_FILE "root_000.pkz"
+#endif
 static int prepfile_cmp(const void *a, const void *b) { const PrepFile *x = a, *y = b; return x->size < y->size ? 1 : x->size > y->size ? -1 : strcmp(x->name, y->name); }
 #define printf rpt_printf                  /* [Recomps#1] m4_report calls it inside its report: in order there, at once elsewhere */
 static void prep_line(const char *what) {
@@ -3054,6 +3058,14 @@ static int dat_walk(const uint8_t *b, uint64_t n, int *njobs) {
         uint32_t off = g32(a + oo + i * 4ull), sz = g32(a + so + i * 4ull);
         if (off > n || sz > n - off || sz < 0x18) continue;
         uint64_t f = a + off;
+        if (sz >= 0x60 && g32(f) == 0x48534E42u && (g32(f + 0xC) & 0xffff) == 0xFEFFu) {
+            uint32_t bsz = g32(f + 0x1C);
+            if (bsz >= 0x60 && bsz <= sz) {
+                int cnj = 0, cnv = cont_walk(f, bsz, -2, &cnj, 0);
+                if (cnv > 0) { *njobs += cnj; nv += cnv; }
+            }
+            continue;
+        }
         uint32_t csz = g32(f + 8), coff = g32(f + 12), dsz = g32(f + 16), doff = g32(f + 20);
         if (coff > sz || csz > sz - coff || csz < 0x760 || doff > sz || dsz > sz - doff || dsz < 0x40 || g32(f + coff) != 0x98761234u) continue;
         uint64_t ctl = f + coff, data = f + doff;
@@ -3106,15 +3118,15 @@ static DWORD WINAPI prep_main(void *arg) {
     {   const char *rom = getenv("MR_ROMFS");
         char arc[400];
         WIN32_FILE_ATTRIBUTE_DATA fa;
-        snprintf(arc, sizeof arc, "%s/root_000.pkz", rom && rom[0] ? rom : "../romfs");      /* [moonriver] the archive the shaders come from */
-        if (GetFileAttributesExA(arc, GetFileExInfoStandard, &fa)) snprintf(stamp, sizeof stamp, "root_000.pkz size %llu time %08lx%08lx\n", (unsigned long long)(((uint64_t)fa.nFileSizeHigh << 32) | fa.nFileSizeLow), (unsigned long)fa.ftLastWriteTime.dwHighDateTime, (unsigned long)fa.ftLastWriteTime.dwLowDateTime);
+        snprintf(arc, sizeof arc, "%s/%s", rom && rom[0] ? rom : "../romfs", VKS_SOURCE_FILE);      /* [moonriver] the archive the shaders come from */
+        if (GetFileAttributesExA(arc, GetFileExInfoStandard, &fa)) snprintf(stamp, sizeof stamp, "%s size %llu time %08lx%08lx\n", VKS_SOURCE_FILE, (unsigned long long)(((uint64_t)fa.nFileSizeHigh << 32) | fa.nFileSizeLow), (unsigned long)fa.ftLastWriteTime.dwHighDateTime, (unsigned long)fa.ftLastWriteTime.dwLowDateTime);
         snprintf(spath, sizeof spath, "%s/store_source.txt", dir);
         FILE *sf = fopen(spath, "rb");
         char was[96] = "";
         if (sf) { if (!fgets(was, sizeof was, sf)) was[0] = 0; fclose(sf); }
         if (stamp[0] && was[0] && strcmp(stamp, was)) {
             stale = 1;
-            printf("nvn_vk_store: STALE: the container store in %s was made from another data.arc (%.60s now: %.60s): its files and the preparation's marker are removed, the store is built again\n", dir, was, stamp);
+            printf("nvn_vk_store: STALE: the container store in %s was made from another %s (%.60s now: %.60s): its files and the preparation's marker are removed, the store is built again\n", dir, VKS_SOURCE_FILE, was, stamp);
             if (prep_list(dir)) for (int i = 0; i < g_prep_nfiles; i++) { snprintf(path, sizeof path, "%s/%s", dir, g_prep_file[i].name); DeleteFileA(path); }
             DeleteFileA(g_prep_marker); g_prep_marked = 0;
             DeleteFileA(spath);
@@ -3137,33 +3149,47 @@ static DWORD WINAPI prep_main(void *arg) {
     qsort(g_prep_file, (size_t)g_prep_nfiles, sizeof g_prep_file[0], prepfile_cmp);
     snprintf(g_prep_dir, sizeof g_prep_dir, "%s", dir);
     {   /* the index: every stage code of every file -> its file (hashing only) */
-        LONG64 ti = tk();
+        LONG64 ti = tk(), dat_total = 0;
         long long bytes = 0;
         for (int i = 0; i < g_prep_nfiles && !g_m4_quit; i++) {
             snprintf(path, sizeof path, "%s/%s", dir, g_prep_file[i].name);
             FILE *fp = fopen(path, "rb");
             if (!fp) continue;
             size_t n = g_prep_file[i].size;
-            uint8_t *raw = n >= 0x60 ? malloc(n + 128) : NULL, *buf = raw ? raw + 16 : NULL;
-            /* the magic first: a store file that is not a BNSH container is not read whole for nothing */
-            if (buf && fread(buf, 1, 4, fp) == 4 && g32((uint64_t)(uintptr_t)buf) == 0x48534E42u && fread(buf + 4, 1, n - 4, fp) == n - 4) {
-                int nj = 0;
-                g_pix_cur = i; g_pix_lo = 0;
-                cont_walk((uint64_t)(uintptr_t)buf, (uint64_t)n, -3, &nj, 0);
-                if (g_pix_lo && g_pix_lo + 1024 <= (uint64_t)(uintptr_t)buf + n) g_pix_pool[i] = fnv(0xcbf29ce484222325ULL, (const void *)(uintptr_t)g_pix_lo, 1024);
-                bytes += (long long)n;
-                {   uint32_t no = g32((uint64_t)(uintptr_t)buf + 0x10);
-                    char nm[48] = "";
-                    if (no && no + 40 < n) snprintf(nm, sizeof nm, "%.40s", (const char *)buf + no);
-                    g_prep_file[i].layout = strstr(nm, "ArchiveShader") != NULL;
+            uint8_t hd[8];
+            if (n >= 0x20 && fread(hd, 1, 8, fp) == 8) {
+                uint32_t magic = g32((uint64_t)(uintptr_t)hd);
+                if (magic == 0x00544144u) {
+                    dat_total += (LONG64)g32((uint64_t)(uintptr_t)(hd + 4));
+                } else if (magic == 0x48534E42u && n >= 0x60) {
+                    uint8_t *raw = malloc(n + 128), *buf = raw ? raw + 16 : NULL;
+                    if (buf) {
+                        memcpy(buf, hd, 8);
+                        if (fread(buf + 8, 1, n - 8, fp) == n - 8) {
+                            int nj = 0;
+                            g_pix_cur = i; g_pix_lo = 0;
+                            cont_walk((uint64_t)(uintptr_t)buf, (uint64_t)n, -3, &nj, 0);
+                            if (g_pix_lo && g_pix_lo + 1024 <= (uint64_t)(uintptr_t)buf + n) g_pix_pool[i] = fnv(0xcbf29ce484222325ULL, (const void *)(uintptr_t)g_pix_lo, 1024);
+                            bytes += (long long)n;
+                            uint32_t no = g32((uint64_t)(uintptr_t)buf + 0x10);
+                            char nm[48] = "";
+                            if (no && no + 40 < n) snprintf(nm, sizeof nm, "%.40s", (const char *)buf + no);
+                            g_prep_file[i].layout = strstr(nm, "ArchiveShader") != NULL;
+                        }
+                    }
+                    free(raw);
                 }
             }
-            free(raw);
             fclose(fp);
         }
+        g_prep_total = dat_total;
         for (int i = 0; i < g_prep_keep && i < 1024; i++) g_pix_announced[i] = 1;      /* made into memory by this thread anyway */
-        g_pix_ready = 1;
-        printf("nvn_vk_prep: index of the game's containers ready %.1f s after the start of the preparation (frame %lld): %d files, %lld MB, %lld (variation, file) entries, %lld of them a variation that another file holds too\n", (double)(tk() - ti) / (double)fq.QuadPart, (long long)nvn_front_frame_next(), g_prep_nfiles, bytes >> 20, (long long)g_pix_n, (long long)g_pix_shared);
+        if (g_pix_n > 0) {
+            g_pix_ready = 1;
+            printf("nvn_vk_prep: index of the game's containers ready %.1f s after the start of the preparation (frame %lld): %d files, %lld MB, %lld (variation, file) entries, %lld of them a variation that another file holds too\n", (double)(tk() - ti) / (double)fq.QuadPart, (long long)nvn_front_frame_next(), g_prep_nfiles, bytes >> 20, (long long)g_pix_n, (long long)g_pix_shared);
+        } else {
+            printf("nvn_vk_prep: %d shader archive(s) in %s (%lld stages)\n", g_prep_nfiles, dir, (long long)dat_total);
+        }
         fflush(stdout);
     }
     int todo = g_prep_marked && g_prep_nfiles > g_prep_keep ? g_prep_keep : g_prep_nfiles;      /* marked: an earlier run prepared everything; only the containers kept in memory */
