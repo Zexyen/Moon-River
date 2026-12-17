@@ -221,6 +221,40 @@ int main(int argc, char **argv) {
     change(hur, 1, 0); assert(gfx_options()->hud_upscale == 4 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "4x"));
     assert(gfx_option_set("hud_upscale", "bogus") && gfx_options()->hud_upscale == 0);
     set_value(hur, 0); assert(gfx_options()->hud_upscale == 0 && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "off"));
+    /* graphics_preset: Low / Medium / High / Ultra + auto-detected Custom, never locks individual settings */
+    {
+        int gp = row_of("graphics_preset"), dbr = row_of("deband");
+        assert(gp >= 0 && dbr >= 0 && row_count(gp) == GFX_PRESET_COUNT);
+        assert(!g_lock_why[gp] && !g_lock_why[rs] && !g_lock_why[shr] && !g_lock_why[hur] && !g_lock_why[vsr]);
+        assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom"));
+        /* Low: 0.5 / 1 / off / off / off / game */
+        set_value(gp, 0);
+        assert(g_cur[gp] == 0 && !strcmp(val_name(gp), "Low") && gfx_preset_match(gfx_options()) == 0);
+        assert(fabsf(gfx_options()->scale - 0.5f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 1.0f) < 1e-4f);
+        assert(gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 1 && gfx_options()->model_lod_high == 0);
+        assert(gfx_options()->aniso == 16 && gfx_options()->texture_lod_bias == -1.0f);
+        assert(!strcmp(k_rows[rs].val[g_cur[rs]], "0.5") && !strcmp(k_rows[shr].val[g_cur[shr]], "1") && !strcmp(k_rows[hur].val[g_cur[hur]], "off") && !strcmp(k_rows[aor].val[g_cur[aor]], "off") && !strcmp(k_rows[dbr].val[g_cur[dbr]], "off"));
+        assert(row_restart(gp));                           /* resolution_scale changed from g_start (1.5 -> 0.5) */
+        /* Tweaking an individual setting flips preset to Custom without locking anything, and reverting restores Low */
+        set_value(dbr, 0);                                 /* deband -> on */
+        assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom") && gfx_options()->no_deband == 0);
+        set_value(dbr, 1);                                 /* deband -> off */
+        assert(g_cur[gp] == 0 && !strcmp(val_name(gp), "Low") && gfx_options()->no_deband == 1);
+        /* High and Ultra */
+        set_value(gp, 2);
+        assert(g_cur[gp] == 2 && !strcmp(val_name(gp), "High") && fabsf(gfx_options()->scale - 1.5f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 2.0f) < 1e-4f && gfx_options()->hud_upscale == 2 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1);
+        set_value(gp, 3);
+        assert(g_cur[gp] == 3 && !strcmp(val_name(gp), "Ultra") && fabsf(gfx_options()->scale - 2.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 4.0f) < 1e-4f && gfx_options()->hud_upscale == 4 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1);
+        /* Medium restores defaults (720p, 1x shadows, HUD off, AO off, deband on, model_lod game), then restore 0.5 for rest of test */
+        set_value(gp, 1);
+        assert(g_cur[gp] == 1 && !strcmp(val_name(gp), "Medium") && fabsf(gfx_options()->scale - 1.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 1.0f) < 1e-4f && gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 0);
+        set_value(rs, 0);
+        assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom"));
+        /* Legacy profile = low in graphics.ini does not force or override individual settings */
+        assert(gfx_option_set("profile", "low"));
+        assert(gfx_option_set("resolution_scale", "1.5") && fabsf(gfx_options()->scale - 1.5f) < 1e-4f && gfx_options()->aniso == 16 && gfx_options()->texture_lod_bias == -1.0f);
+        assert(gfx_option_set("resolution_scale", "0.5") && fabsf(gfx_options()->scale - 0.5f) < 1e-4f);
+    }
     /* upscaler, sharpness, frame_generation, frame_time_overlay, language, frame_rate */
     int ur = row_of("upscaler"), sr = row_of("sharpness"), fgr = row_of("frame_generation"), fgt = row_of("frame_generator"), fgh = row_of("frame_generation_hud");
     int po = row_of("frame_time_overlay"), lr = row_of("language"), fr = row_of("frame_rate");

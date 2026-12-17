@@ -14,8 +14,7 @@ typedef struct {
     int overlay;             /* 1: frame time in the title bar and a "frame-time:" log line every second */
     int shader_skip;         /* shader_wait: 0 hold (a draw waits for its shader or pipeline: the frame is late), 1 skip (near a fight the draw is left out until they are ready; nvn_vk_m4.c skip_on; env MR_VK_NOHOLD wins) */
     int bc7_textures;       /* #54: 1 (default) = textures from `mrbuild textures`' pack where it has them (nvn_gl.c pack_on); env MR_BC7_TEXTURES wins */
-    int profile;            /* 0 custom (the keys as written), 1 low: scale, aniso and present are set by the profile (gfx_options.c) */
-    int shader_prepare;     /* track V session 14 (appended: older objects keep their offsets): 0 first_run (the game is held at its first frame until every shader of the game's data is prepared, once per GPU + driver), 1 background (as before), 2 off;  env MR_VK_PREPARE wins */
+    int shader_prepare;     /* track V session 14: 0 first_run (the game is held at its first frame until every shader of the game's data is prepared, once per GPU + driver), 1 background (as before), 2 off;  env MR_VK_PREPARE wins */
     int aspect_stretch;     /* [Recomps#1] aspect = keep (0, default: the picture keeps its shape, black bars on a wider or taller
                                window, e.g. an ultrawide monitor) | stretch (1: it fills the window); nvn_vk_draw.c present (Vulkan) */
     int frame_rate;         /* [Recomps#1] frame_rate = 30 .. 960 (default 60): paced there, keeping real time */
@@ -56,4 +55,12 @@ int gfx_ini_refresh(const char *path);                   /* [moonriver] a new ve
 void gfx_aspect_window(int w, int h);     /* [moonriver] aspect_ratio = auto: the window's client size, before the game starts (display.c) */
 int gfx_ini_get(const char *key, char *out, size_t n);      /* [moonriver] graphics.ini's value of a key as the reader sees it; 0 = not in the file */
 int gfx_option_set(const char *key, const char *val);     /* [moonriver] rewrite the key in graphics.ini (comments and other keys kept), take over the live keys; 0 = not written */
+#define GFX_PRESET_COUNT 4
+typedef struct {
+    const char *id, *label;
+    const char *resolution_scale, *shadow_scale, *hud_upscale, *ambient_occlusion, *deband, *model_lod;
+} GfxPreset;
+const GfxPreset *gfx_presets(void);                       /* [moonriver] Low / Medium / High / Ultra preset definitions (GFX_PRESET_COUNT entries) */
+int gfx_preset_match(const GfxOptions *o);                /* [moonriver] 0..GFX_PRESET_COUNT-1 if o matches a preset, else -1 (Custom) */
+int gfx_preset_apply(int preset);                         /* [moonriver] write a preset's keys to graphics.ini and update live options; 0 = not written */
 #endif

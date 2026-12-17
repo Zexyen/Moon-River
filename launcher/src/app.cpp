@@ -127,6 +127,8 @@ const std::vector<SettingDef>& setting_defs()
 			{{"0", "Muted"}, {"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}, {"125", "125 %"}, {"150", "150 %"}, {"175", "175 %"}, {"200", "200 %"}}, 0, "100"},
 		// the launcher's own (config/launcher.ini; the game never reads it): App::sound
 		{"sounds", "Launcher sounds", "Soft ticks as you move through these screens.", {{"on", "On"}, {"off", "Off"}}, 0, nullptr, "/launcher.ini"},
+		{"graphics_preset", "Graphics preset", "Sets internal resolution, shadow resolution, HUD upscaling, ambient occlusion, debanding and model detail together. Each setting can still be changed on its own afterward.",
+			{{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}}, 1, "medium"},
 		{"resolution_scale", "Internal resolution", "720p is the console's docked size.",
 			{{"0.5", "360p"}, {"0.75", "540p"}, {"1.0", "720p"}, {"1.25", "900p"}, {"1.5", "1080p"}, {"2.0", "1440p"}, {"2.5", "1800p"}, {"3.0", "4K"}},
 			1, "1.0"},
@@ -210,12 +212,35 @@ int next_option(const SettingDef& d, const std::string& value, int dir)
 			best = k, b0 = o0, b1 = o1;
 	return best >= 0 ? best : dir > 0 ? 0 : n - 1;
 }
+struct GfxPresetDef {
+	const char *id, *resolution_scale, *shadow_scale, *hud_upscale, *ambient_occlusion, *deband, *model_lod;
+};
+static const GfxPresetDef k_gfx_presets[] = {
+	{"low",    "0.5", "1", "off", "off", "off", "game"},
+	{"medium", "1.0", "1", "off", "off", "on",  "game"},
+	{"high",   "1.5", "2", "2x",  "on",  "on",  "highest"},
+	{"ultra",  "2.0", "4", "4x",  "on",  "on",  "highest"},
+};
 // a row's value in its file. Window size is two keys there, width and height (runtime/pcmenu.c's A_SIZE does the same)
 std::string read_setting(const std::string& config, const SettingDef& d)
 {
 	const std::string ini = config + d.file;
 	if (!std::strcmp(d.key, "size"))
 		return ini_get(ini, "", "width", "1280") + "x" + ini_get(ini, "", "height", "720");   // gfx_options.c's defaults
+	if (!std::strcmp(d.key, "graphics_preset"))
+	{
+		const std::string rs = ini_get(ini, "", "resolution_scale", "1.0");
+		const std::string ss = ini_get(ini, "", "shadow_scale", "1");
+		const std::string hu = ini_get(ini, "", "hud_upscale", "off");
+		const std::string ao = ini_get(ini, "", "ambient_occlusion", "off");
+		const std::string db = ini_get(ini, "", "deband", "on");
+		const std::string ml = ini_get(ini, "", "model_lod", "game");
+		for (const auto& p : k_gfx_presets)
+			if (same_value(rs, p.resolution_scale) && same_value(ss, p.shadow_scale) && same_value(hu, p.hud_upscale) &&
+				same_value(ao, p.ambient_occlusion) && same_value(db, p.deband) && same_value(ml, p.model_lod))
+				return p.id;
+		return "Custom";
+	}
 	return ini_get(ini, d.section, d.key, default_value(d));
 }
 // borderless and fullscreen take the monitor's size, so the window size row is greyed out (pcmenu.c's lock 3)
@@ -226,6 +251,21 @@ bool setting_off(const std::string& config, const SettingDef& d)
 void write_setting(const std::string& config, const SettingDef& d, const std::string& value)
 {
 	const std::string ini = config + d.file;
+	if (!std::strcmp(d.key, "graphics_preset"))
+	{
+		for (const auto& p : k_gfx_presets)
+			if (same_value(value, p.id))
+			{
+				ini_set(ini, "", "resolution_scale", p.resolution_scale);
+				ini_set(ini, "", "shadow_scale", p.shadow_scale);
+				ini_set(ini, "", "hud_upscale", p.hud_upscale);
+				ini_set(ini, "", "ambient_occlusion", p.ambient_occlusion);
+				ini_set(ini, "", "deband", p.deband);
+				ini_set(ini, "", "model_lod", p.model_lod);
+				return;
+			}
+		return;
+	}
 	if (const size_t x = value.find('x'); !std::strcmp(d.key, "size") && x != std::string::npos)
 	{
 		ini_set(ini, "", "width", value.substr(0, x));
@@ -1829,12 +1869,24 @@ void App::step_setting(int index, int dir)
 	const SettingDef& d = defs[size_t(index)];
 	if (setting_off(paths.config, d))
 		return;
-	write_setting(paths.config, d, d.options[size_t(next_option(d, read_setting(paths.config, d), dir))].first);
+	const std::string next = d.options[size_t(next_option(d, read_setting(paths.config, d), dir))].first;
+	std::vector<std::string> before_vals;
+	if (!std::strcmp(d.key, "graphics_preset"))
+	{
+		before_vals.reserve(defs.size());
+		for (const auto& def : defs)
+			before_vals.push_back(read_setting(paths.config, def));
+	}
+	write_setting(paths.config, d, next);
 	if (index < 64)
 	{
 		bump_count[index] = (std::abs(bump_count[index]) + 1) * (dir < 0 ? -1 : 1);
 		session_changed[index] = true;
 	}
+	if (!before_vals.empty())
+		for (size_t i = 0; i < defs.size() && i < 64; i++)
+			if (int(i) != index && !same_value(before_vals[i], read_setting(paths.config, defs[i])))
+				session_changed[i] = true;
 	refresh_settings(index);
 	prompts_read();
 	sound(0);                              // (after the write: switching the sounds on ticks, off does not)

@@ -114,12 +114,6 @@ static const char *const k_default_ini =
 ";   background or off: no screen, prepared while the game runs at low priority (MR_VK_PREP=0 skips it).\r\n"
 "shader_prepare = first_run\r\n"
 "\r\n"
-"; profile = custom | low\r\n"
-";   custom: every key of this file as written. low: the set measured for a weak or integrated GPU (2026-10-12, Intel\r\n"
-";   integrated: 4.2 ms of GPU time per fight frame instead of 9.0): resolution_scale = 0.5, the game's own texture\r\n"
-";   filtering, vsync = clock; those keys of the file are then not used. The log says which profile is active.\r\n"
-"profile = custom\r\n"
-"\r\n"
 "; aspect = keep | stretch | wide      (Vulkan)\r\n"
 ";   [Recomps#1] keep: the game's picture keeps its shape; a wider or taller window (an ultrawide monitor or 16:10 display\r\n"
 ";   in borderless or fullscreen mode) gets black bars at the sides or at the top and bottom. stretch: the picture fills\r\n"
@@ -289,8 +283,28 @@ static const char *const k_default_ini =
 "hdr_gamma = 2.2\r\n";
 
 
-#define GFX_LOW_SCALE 0.5f
-#define GFX_LOW_SCALE_TEXT "0.50"
+static const GfxPreset k_presets[GFX_PRESET_COUNT] = {
+    {"low",    "Low",    "0.5", "1", "off", "off", "off", "game"},
+    {"medium", "Medium", "1.0", "1", "off", "off", "on",  "game"},
+    {"high",   "High",   "1.5", "2", "2x",  "on",  "on",  "highest"},
+    {"ultra",  "Ultra",  "2.0", "4", "4x",  "on",  "on",  "highest"},
+};
+const GfxPreset *gfx_presets(void) { return k_presets; }
+int gfx_preset_match(const GfxOptions *o) {
+    if (!o) return -1;
+    for (int i = 0; i < GFX_PRESET_COUNT; i++) {
+        const GfxPreset *p = &k_presets[i];
+        int hud = !strcmp(p->hud_upscale, "4x") ? 4 : !strcmp(p->hud_upscale, "2x") ? 2 : 0;
+        if (fabsf(o->scale - (float)atof(p->resolution_scale)) < 1e-4f &&
+            fabsf(o->shadow_scale - (float)atof(p->shadow_scale)) < 1e-4f &&
+            o->hud_upscale == hud &&
+            o->ambient_occlusion == (!strcmp(p->ambient_occlusion, "on")) &&
+            o->no_deband == (!strcmp(p->deband, "off")) &&
+            o->model_lod_high == (!strcmp(p->model_lod, "highest")))
+            return i;
+    }
+    return -1;
+}
 static GfxOptions g_opt;
 static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
 
@@ -335,10 +349,10 @@ static int g_bigpicture = -1;
 static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     (void)once; (void)ctx;
     GfxOptions *o = arg ? (GfxOptions *)arg : &g_opt;      /* [moonriver] arg: gfx_option_set reads the file again into a copy */
-    int written = 0, unknown = 0;
+    int written = 0, unknown = 0, legacy_profile_low = 0;
     memset(o, 0, sizeof *o);
     o->bc7_textures = 1;                       /* #54: a graphics.ini from before the key */
-    o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (profile = low and MR_TEXTURE_LOD_BIAS still change them) */
+    o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (MR_TEXTURE_LOD_BIAS still changes the bias) */
     o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->ao_strength = 0.75f; o->ao_radius = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     opt_path(o->path);
     if (!arg && !getenv("MR_GRAPHICS_CONFIG") && !getenv("MR_CONFIG")) gfx_ini_refresh(o->path);      /* [moonriver] a test's file stays as it is */
@@ -370,7 +384,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "anisotropic_filtering") || !_stricmp(key, "texture_lod_bias")) { }      /* [moonriver] keys of older files: not used any more */
         else if (!_stricmp(key, "cutscene_fps")) { int v = atoi(val); o->cutscene_fps = v == 60 ? 60 : 30; }      /* [moonriver] issue 31 */
         else if (!_stricmp(key, "frame_time_overlay")) o->overlay = !_stricmp(val, "on") || !strcmp(val, "1");
-        else if (!_stricmp(key, "profile")) o->profile = !_stricmp(val, "low");
+        else if (!_stricmp(key, "profile")) { legacy_profile_low = !_stricmp(val, "low"); }      /* [moonriver] replaced by non-forcing graphics presets */
         else if (!_stricmp(key, "shader_wait")) o->shader_skip = !_stricmp(val, "skip");
         else if (!_stricmp(key, "latency")) g_gfx_latency = !_stricmp(val, "lowest") ? 2 : !_stricmp(val, "low") ? 1 : 0;      /* track L1 (display.c latency_mode) */
         else if (!_stricmp(key, "model_lod")) o->model_lod_high = !_stricmp(val, "highest");      /* [moonriver] issue 86 */
@@ -509,11 +523,11 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         if (!getenv("MR_PACE_RATE")) _putenv_s("MR_PACE_RATE", n);
         printf("graphics options: frame_rate=%d: paced at %d fps, keeping real time\n", o->frame_rate, o->frame_rate);
     }
-    if (o->profile == 1) {       /* the low-end profile wins over the keys it sets, wherever they stand in the file (values: O1_options.md, session 9) */
-        o->scale = GFX_LOW_SCALE; o->shadow_scale = 1.0f; o->hud_upscale = 0; o->aniso = 0; o->texture_lod_bias = 0.0f; o->present = 0;
+    if (!arg && legacy_profile_low)
+        printf("graphics options: profile = low in graphics.ini is no longer used and does not force settings; choose the Low preset in Settings or set individual keys\n");
+    {   int p = gfx_preset_match(o);
+        printf("graphics preset: %s\n", p >= 0 ? k_presets[p].label : "Custom");
     }
-    printf("graphics profile: %s\n", o->profile == 1 ? "low (weak or integrated GPU): resolution_scale=" GFX_LOW_SCALE_TEXT ", the game's own texture filtering, vsync=clock; these keys of the file are not used"
-                                                     : "custom (every key of graphics.ini as written; 'profile = low' is the set for a weak or integrated GPU)");
     static const char *const k_win[3] = {"windowed", "borderless", "fullscreen"}, *const k_vs[6] = {"clock", "on", "off", "mailbox", "display", "auto"};
     printf("graphics options: %s (%s): renderer=%s window=%s %dx%d vsync=%s gpu=%s console_mode=%s resolution_scale=%.2f shadow_scale=%.2f anisotropic_filtering=%d frame_time_overlay=%s aspect=%s%s\n", o->path,
            written ? "written with the defaults" : f ? "read" : "NOT readable, defaults used", o->renderer ? "opengl" : "vulkan", k_win[o->window_mode], o->width, o->height, k_vs[o->present],
@@ -664,10 +678,12 @@ int gfx_ini_refresh(const char *path) {
     free(b);
     return ok;
 }
-int gfx_option_set(const char *key, const char *val) {
+static int gfx_options_set_many(const char *const *keys, const char *const *vals, int count, const char *log_what) {
     const char *path = gfx_options()->path;
-    if (!_stricmp(key, "window")) g_bigpicture = 0;      /* the player's pick counts from now on, Windowed too */
-    size_t len, vs, ve, vl = strlen(val), done = 0;
+    if (count <= 0 || count > 16) return 0;
+    for (int i = 0; i < count; i++) if (!_stricmp(keys[i], "window")) g_bigpicture = 0;      /* the player's pick counts from now on, Windowed too */
+    size_t len, vs, ve;
+    int done[16] = {0};
     char *b = ini_read_all(path, &len), tmp[MAX_PATH + 8];
     int crlf = !b || strstr(b, "\r\n") != NULL;
     snprintf(tmp, sizeof tmp, "%s.tmp", path);
@@ -677,15 +693,24 @@ int gfx_option_set(const char *key, const char *val) {
         size_t e = s;
         while (e < len && b[e] != '\n') e++;
         if (e < len) e++;                                   /* the line with its newline */
-        if (ini_line_kv(b + s, e - s, key, &vs, &ve)) { fwrite(b + s, 1, vs, f); fwrite(val, 1, vl, f); fwrite(b + s + ve, 1, e - s - ve, f); done = 1; }
+        int hit = -1;
+        for (int i = 0; i < count; i++) if (ini_line_kv(b + s, e - s, keys[i], &vs, &ve)) { hit = i; break; }
+        if (hit >= 0) { fwrite(b + s, 1, vs, f); fwrite(vals[hit], 1, strlen(vals[hit]), f); fwrite(b + s + ve, 1, e - s - ve, f); done[hit] = 1; }
         else fwrite(b + s, 1, e - s, f);
         s = e;
     }
-    if (!done) fprintf(f, "%s%s = %s%s", len && b[len - 1] != '\n' ? (crlf ? "\r\n" : "\n") : "", key, val, crlf ? "\r\n" : "\n");
+    int need_nl = len && b[len - 1] != '\n';
+    for (int i = 0; i < count; i++) {
+        if (done[i]) continue;
+        fprintf(f, "%s%s = %s%s", need_nl ? (crlf ? "\r\n" : "\n") : "", keys[i], vals[i], crlf ? "\r\n" : "\n");
+        need_nl = 0;
+    }
     free(b);
-    if (fclose(f) || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp); printf("graphics options: %s = %s NOT written to %s\n", key, val, path); return 0; }
-    if (!_stricmp(key, "model_lod")) _putenv_s("MR_MODEL_LOD", val);
-    if (!_stricmp(key, "cutscene_fps")) _putenv_s("MR_CUTSCENE_FPS", atoi(val) == 60 ? "60" : "30");
+    if (fclose(f) || !MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING)) { DeleteFileA(tmp); printf("graphics options: %s NOT written to %s\n", log_what, path); return 0; }
+    for (int i = 0; i < count; i++) {
+        if (!_stricmp(keys[i], "model_lod")) _putenv_s("MR_MODEL_LOD", vals[i]);
+        if (!_stricmp(keys[i], "cutscene_fps")) _putenv_s("MR_CUTSCENE_FPS", atoi(vals[i]) == 60 ? "60" : "30");
+    }
     GfxOptions t;
     opt_load(NULL, &t, NULL);
     /* the keys that apply while the game runs (each is acted on by pcmenu.c); a key added later that applies live: one line here */
@@ -698,7 +723,21 @@ int gfx_option_set(const char *key, const char *val) {
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
     g_opt.frame_gen_kind = t.frame_gen_kind; g_opt.frame_gen_no_hud = t.frame_gen_no_hud;
     g_opt.hdr = t.hdr; g_opt.hdr_scrgb = t.hdr_scrgb; g_opt.hdr_paper_white = t.hdr_paper_white; g_opt.hdr_peak = t.hdr_peak; g_opt.hdr_srgb = t.hdr_srgb;      /* [moonriver] nvn_vk_draw.c reads them at every present (a new hdr_format: a new swapchain there) */
-    printf("graphics options: %s = %s written to %s\n", key, val, path);
+    printf("graphics options: %s written to %s\n", log_what, path);
     fflush(stdout);
     return 1;
+}
+int gfx_option_set(const char *key, const char *val) {
+    char msg[192];
+    snprintf(msg, sizeof msg, "%s = %s", key, val);
+    return gfx_options_set_many(&key, &val, 1, msg);
+}
+int gfx_preset_apply(int preset) {
+    if (preset < 0 || preset >= GFX_PRESET_COUNT) return 0;
+    const GfxPreset *p = &k_presets[preset];
+    const char *keys[6] = {"resolution_scale", "shadow_scale", "hud_upscale", "ambient_occlusion", "deband", "model_lod"};
+    const char *vals[6] = {p->resolution_scale, p->shadow_scale, p->hud_upscale, p->ambient_occlusion, p->deband, p->model_lod};
+    char msg[64];
+    snprintf(msg, sizeof msg, "preset = %s", p->id);
+    return gfx_options_set_many(keys, vals, 6, msg);
 }
