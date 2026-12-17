@@ -606,6 +606,7 @@ static void primlog_add(int indexed, uint64_t n) {
 }
 static int g_dump_on;                            /* [Recomps#1] TEST ONLY: MR_VK_DUMPTEX (dump_pass_end, defined above save_bmp_vk) */
 static void dump_pass_end(void);
+static void uw_wall_end(void);
 static void dump_pass_begin(int w, int h);
 static void dump_tex_op(Tex *s, Tex *d, const char *what);
 static void storage_barrier(void) {                /* [moonriver] shader writes to storage images are seen by everything after */
@@ -783,6 +784,7 @@ __attribute__((noinline)) static void pass_end(void) {
         int had_depth = R.pass_has_depth, pw = R.pass_w;
         passwhy_note(__builtin_return_address(0));
         oq_end();
+        uw_wall_end();
         if (D.use_rp) vkCmdEndRenderPass(R.cmd); else vkCmdEndRendering(R.cmd);
         R.in_pass = 0; R.pass_has_depth = 0;
         if (g_dump_on) dump_pass_end();
@@ -6251,6 +6253,32 @@ static uint8_t g_uw_cam[32][4096];                /* 3D camera-locked backdrop c
 static unsigned g_uw_camn;
 static float g_uw_bars;                           /* screen width of a movie draw just prepared: its sides are cleared black */
 static float g_uw_hbars;                          /* screen height of a tall-screen movie draw: its top & bottom are cleared black */
+static int g_uw_wall_n, g_uw_wall_pend;           /* [issue 115] multi-panel flat world-space wall (e.g. Ch. V Aesir tapestry) in current pass */
+static float g_uw_wall_vz, g_uw_wall_x0, g_uw_wall_x1, g_uw_wall_w;
+static float g_uw_wp_vz, g_uw_wp_x0, g_uw_wp_x1, g_uw_wp_w;
+static void uw_wall_end(void) {
+    int n = g_uw_wall_n;
+    g_uw_wall_n = 0;
+    if (n < 2 || (g_uw_wall_x1 - g_uw_wall_x0) * (g_uw_wall_w / 1280.0f) <= 3.0f || !R.in_pass || R.ncol < 1 || R.pass_w <= 0 || R.pass_h <= 0) return;
+    if (g_uw_wall_x0 <= -0.998f && g_uw_wall_x1 >= 0.998f) return;
+    float sx = R.pass_rs ? R.pass_sx : 1.0f;
+    int w = (int)(g_uw_wall_w * sx + 0.5f);
+    if (w <= 0 || w > R.pass_w) w = R.pass_w;
+    VkClearAttachment ca; VkClearRect cr[2]; uint32_t nc = 0;
+    memset(&ca, 0, sizeof ca); memset(cr, 0, sizeof cr);
+    ca.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; ca.colorAttachment = 0; ca.clearValue.color.float32[3] = 1.0f;
+    if (g_uw_wall_x0 > -0.998f) {
+        int lx = (int)ceilf((g_uw_wall_x0 + 1.0f) * 0.5f * (float)w);
+        if (lx > w) lx = w;
+        if (lx > 0) { cr[nc].rect.extent.width = (uint32_t)lx; cr[nc].rect.extent.height = (uint32_t)R.pass_h; cr[nc].layerCount = 1; nc++; }
+    }
+    if (g_uw_wall_x1 < 0.998f) {
+        int rx = (int)floorf((g_uw_wall_x1 + 1.0f) * 0.5f * (float)w);
+        if (rx < 0) rx = 0;
+        if (rx < R.pass_w) { cr[nc].rect.offset.x = rx; cr[nc].rect.extent.width = (uint32_t)(R.pass_w - rx); cr[nc].rect.extent.height = (uint32_t)R.pass_h; cr[nc].layerCount = 1; nc++; }
+    }
+    if (nc) vkCmdClearAttachments(R.cmd, 1, &ca, nc, cr);
+}
 
 /* Update a host-side scratch buffer that buf_ref streams into R.ring: invalidate R.acache whenever its bytes change so
  * a later draw in the same batch never reuses an earlier draw's cached ring offset. */
@@ -6528,12 +6556,15 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         }
     }
     if (lock && vz1 >= -0.1f) return 0;                 /* [issue 115] closer than that, only the clock frame's pictures above */
+    /* [issue 115] Bound lock backdrops to ~16:9 full/half NDC extents (and require half-quads to fall short of the screen
+     * edge): wider world-space walls like Ch. V's scrolling Aesir tapestry panels (~2.38 wide in 16:9 NDC) already tile
+     * across the screen natively and must not snap-stretch as individual panels cross centre or x = 0. */
     if (tall) {
         if (nx0 > -0.95f || nx1 < 0.95f || (lock && ny0 <= -0.995f && ny1 >= 0.995f)) return 0;
         float scale = H / 720.0f, sy0 = ny0 * scale, sy1 = ny1 * scale;
-        int full = sy0 < -0.85f && sy1 > 0.85f && (!lock || fabsf(sy0 + sy1) < 0.30f);      /* the clock's plane sways off centre */
-        int thalf = sy0 < -0.85f && fabsf(sy1) < 0.25f;
-        int bhalf = sy1 > 0.85f && fabsf(sy0) < 0.25f;
+        int full = sy0 < -0.85f && sy1 > 0.85f && (!lock || (fabsf(sy0 + sy1) < 0.30f && sy1 - sy0 < 2.25f && nx1 - nx0 < 2.25f));
+        int thalf = sy0 < -0.85f && sy0 > -1.20f && ny0 > -0.995f && fabsf(sy1) < 0.25f;
+        int bhalf = sy1 > 0.85f && sy1 < 1.20f && ny1 < 0.995f && fabsf(sy0) < 0.25f;
         if (!full && (!lock || (!thalf && !bhalf))) return 0;
         uint8_t tmp[4096];
         memcpy(tmp, V, (size_t)u1->size);
@@ -6546,11 +6577,16 @@ static int uw_3d_backdrop_begin(const Cmd *m, int indexed) {
         if (uw_log_on()) { static int n; if (n++ < 40) printf("UW3D(tall) f%lld vs#%d fs#%d nx %.3f..%.3f ny %.3f..%.3f vz %.2f..%.2f scale %.4f\n", nvn_front_frame_next(), R.prog[0]->serial, R.prog[1] ? R.prog[1]->serial : -1, nx0, nx1, ny0, ny1, vz0, vz1, scale); }
         return 1;
     }
-    if (ny0 > -0.95f || ny1 < 0.95f || (lock && nx0 <= -0.995f && nx1 >= 0.995f)) return 0;
+    if (ny0 > -0.95f || ny1 < 0.95f) return 0;
     float scale = W / 1280.0f, sx0 = nx0 * scale, sx1 = nx1 * scale;
-    int full = sx0 < -0.85f && sx1 > 0.85f && (!lock || fabsf(sx0 + sx1) < 0.30f);
-    int lhalf = sx0 < -0.85f && fabsf(sx1) < 0.25f;
-    int rhalf = sx1 > 0.85f && fabsf(sx0) < 0.25f;
+    if (lock && !scr && R.ncol == 1 && R.col[0].tex && fabsf((float)R.col[0].tex->b.width - W) <= 0.5f &&
+        vz1 - vz0 < 0.01f && sx1 - sx0 >= 2.25f) {
+        g_uw_wall_pend = 1; g_uw_wp_vz = vz0; g_uw_wp_x0 = nx0; g_uw_wp_x1 = nx1; g_uw_wp_w = W;
+    }
+    if (lock && nx0 <= -0.995f && nx1 >= 0.995f) return 0;
+    int full = sx0 < -0.85f && sx1 > 0.85f && (!lock || (fabsf(sx0 + sx1) < 0.30f && sx1 - sx0 < 2.25f));
+    int lhalf = sx0 < -0.85f && sx0 > -1.20f && nx0 > -0.995f && fabsf(sx1) < 0.25f;
+    int rhalf = sx1 > 0.85f && sx1 < 1.20f && nx1 < 0.995f && fabsf(sx0) < 0.25f;
     if (!full && (!lock || (!lhalf && !rhalf))) return 0;
     uint8_t tmp[4096];
     memcpy(tmp, V, (size_t)u1->size);
@@ -6910,6 +6946,18 @@ static void uw2d_end(int ok) {
     if (g_uw_on) { R.ubo[0][g_uw_on - 1] = g_uw_keep; g_uw_on = 0; }
     if (g_uw_von) { R.vbuf[0] = g_uw_vkeep; g_uw_von = 0; }
     if (g_uw_sc) { memcpy(R.scissor, g_uw_sc_keep, sizeof g_uw_sc_keep); R.have_scissor = g_uw_sc_had; R.dyn_dirty = 1; g_uw_sc = 0; }
+    if (g_uw_wall_pend) {
+        g_uw_wall_pend = 0;
+        if (ok && R.in_pass && R.ncol == 1) {
+            if (g_uw_wall_n == 0) {
+                g_uw_wall_vz = g_uw_wp_vz; g_uw_wall_x0 = g_uw_wp_x0; g_uw_wall_x1 = g_uw_wp_x1; g_uw_wall_w = g_uw_wp_w; g_uw_wall_n = 1;
+            } else if (fabsf(g_uw_wp_vz - g_uw_wall_vz) < 0.05f) {
+                if (g_uw_wp_x0 < g_uw_wall_x0) g_uw_wall_x0 = g_uw_wp_x0;
+                if (g_uw_wp_x1 > g_uw_wall_x1) g_uw_wall_x1 = g_uw_wp_x1;
+                g_uw_wall_n++;
+            }
+        }
+    }
     if (g_uw_bars > 0) {
         float W = g_uw_bars, sx = R.pass_rs ? R.pass_sx : 1.0f; g_uw_bars = 0;
         if (!ok || !R.in_pass || R.ncol < 1) return;
