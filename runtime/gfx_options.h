@@ -14,6 +14,7 @@ typedef struct {
     int overlay;             /* 1: frame time in the title bar and a "frame-time:" log line every second */
     int shader_skip;         /* shader_wait: 0 hold (a draw waits for its shader or pipeline: the frame is late), 1 skip (near a fight the draw is left out until they are ready; nvn_vk_m4.c skip_on; env MR_VK_NOHOLD wins) */
     int bc7_textures;       /* #54: 1 (default) = textures from `mrbuild textures`' pack where it has them (nvn_gl.c pack_on); env MR_BC7_TEXTURES wins */
+    int wiiu_textures;      /* #134: 1 (default) = Wii U BC1/BC3 textures from `mrbuild wiiu-textures` (build/cache/wiiu) where present; env MR_WIIU_TEXTURES wins */
     int shader_prepare;     /* track V session 14: 0 first_run (the game is held at its first frame until every shader of the game's data is prepared, once per GPU + driver), 1 background (as before), 2 off;  env MR_VK_PREPARE wins */
     int aspect_stretch;     /* [Recomps#1] aspect = keep (0, default: the picture keeps its shape, black bars on a wider or taller
                                window, e.g. an ultrawide monitor) | stretch (1: it fills the window); nvn_vk_draw.c present (Vulkan) */

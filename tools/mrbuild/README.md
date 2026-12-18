@@ -82,6 +82,7 @@ Mostly for developers; `--repo <folder>` names the checkout (default: the curren
   launcher's Get DLSS / Get FSR 4 / Get XeSS run it, and `setup --accept-licenses` (RecompLauncher's ticks) does the same before the build. A file already
   there with the pinned SHA-256 is kept; a vendor whose files are there in another version (the player's own) is left
   alone.
+- `wiiu-textures <wux|wud|extracted-dir> [--keys <keys.txt>] [--romfs <dir>] [--out <dir>]`: imports higher-bitrate BC1/BC3 textures from your own Wii U Bayonetta 2 dump (encrypted `.wux`/`.wud` with your `keys.txt`, or an already-extracted folder) to replace the Switch version's ASTC 8x8 textures into an LZ4 texture pack (default `build/cache/wiiu`, controlled by `wiiu_textures` in `config/graphics.ini`).
 - `nvn-procs [<sdk.elf>] [name...]`: the sdk's NVN entry points, for `games/standin/lifter/sdklift_roots.txt`.
 - `fps-census <census at 60> <census above 60> [<fps_sites.txt>] [--all]` (`Witch Time's docs/STATUS.md`, "Frame rates above 60").
 - `lprof <lprof.txt> [threads (6)] [functions per list (25)]`: an `MR_LPROF` sample file (Linux).

@@ -995,7 +995,7 @@ static uint64_t ww_tex_newest(const uint8_t *p, size_t n, uint64_t seen, uint64_
  * MR_ASTC_LOG are set (their per-image output). The decoder's counters (tex_astc_bad_blocks ...) may then lose an
  * increment: informational. */
 #define DEC_MAX 16
-static struct { int nf, w, h, bh, rows, nbands; size_t srow, drow; const uint8_t *src; uint8_t *dst, *bc; volatile LONG next, left; } g_dj;      /* bc: also BC3 (issue 22) */
+static struct { int nf, w, h, bh, rows, nbands, bc_mode; size_t srow, drow; const uint8_t *src; uint8_t *dst, *bc; volatile LONG next, left; } g_dj;      /* bc_mode: 2=BC3, 3=BC7 */
 static HANDLE g_dec_go[DEC_MAX], g_dec_fin;
 static int g_dec_n = -1;
 static void dec_bands(void) {
@@ -1003,8 +1003,13 @@ static void dec_bands(void) {
     while ((i = InterlockedIncrement(&g_dj.next) - 1) < g_dj.nbands) {
         int y0 = i * g_dj.rows, h = g_dj.h - y0 * g_dj.bh;
         if (h > g_dj.rows * g_dj.bh) h = g_dj.rows * g_dj.bh;
-        tex_decode_rgba8(g_dj.nf, g_dj.src + (size_t)y0 * g_dj.srow, g_dj.w, h, g_dj.dst + (size_t)y0 * g_dj.bh * g_dj.drow);
-        if (g_dj.bc) tex_encode_bc3(g_dj.dst + (size_t)y0 * g_dj.bh * g_dj.drow, g_dj.w, h, g_dj.bc + (size_t)y0 * g_dj.bh / 4 * ((g_dj.w + 3) / 4) * 16);      /* bands start on a multiple of 4 texel rows */
+        uint8_t *d = g_dj.dst + (size_t)y0 * g_dj.bh * g_dj.drow;
+        tex_decode_rgba8(g_dj.nf, g_dj.src + (size_t)y0 * g_dj.srow, g_dj.w, h, d);
+        if (g_dj.bc) {
+            uint8_t *bo = g_dj.bc + (size_t)y0 * g_dj.bh / 4 * ((g_dj.w + 3) / 4) * 16;      /* bands start on a multiple of 4 texel rows */
+            if (g_dj.bc_mode == 3) tex_encode_bc7(d, g_dj.w, h, bo);
+            else tex_encode_bc3(d, g_dj.w, h, bo);
+        }
     }
 }
 static DWORD WINAPI dec_worker(LPVOID a) {
@@ -1015,7 +1020,7 @@ static DWORD WINAPI dec_worker(LPVOID a) {
     }
     return 0;
 }
-static void decode_par(int nf, const void *src, int w, int h, uint8_t *dst, uint8_t *bc) {      /* bc: also encoded to BC3 there, when not NULL */
+static void decode_par(int nf, const void *src, int w, int h, uint8_t *dst, uint8_t *bc, int bc_mode) {      /* bc_mode: 2=BC3, 3=BC7 when bc != NULL */
     const TexFormat *tf = tex_format(nf);
     if (g_dec_n < 0) {
         const char *e = getenv("MR_TEXDEC_THREADS");
@@ -1027,8 +1032,12 @@ static void decode_par(int nf, const void *src, int w, int h, uint8_t *dst, uint
     }
     int wb = tf ? (w + tf->bw - 1) / tf->bw : 0, hb = tf ? (h + tf->bh - 1) / tf->bh : 0;
     static volatile LONG busy;
-    if (!g_dec_n || !tf || (size_t)wb * hb < 2048 || InterlockedExchange(&busy, 1)) { tex_decode_rgba8(nf, src, w, h, dst); if (bc) tex_encode_bc3(dst, w, h, bc); return; }      /* small (under about 0.5 ms), or another thread's job runs */
-    g_dj.nf = nf; g_dj.w = w; g_dj.h = h; g_dj.bh = tf->bh; g_dj.srow = (size_t)wb * tf->bpb; g_dj.drow = (size_t)w * 4;
+    if (!g_dec_n || !tf || (size_t)wb * hb < 2048 || InterlockedExchange(&busy, 1)) {
+        tex_decode_rgba8(nf, src, w, h, dst);
+        if (bc) { if (bc_mode == 3) tex_encode_bc7(dst, w, h, bc); else tex_encode_bc3(dst, w, h, bc); }
+        return;
+    }      /* small (under about 0.5 ms), or another thread's job runs */
+    g_dj.nf = nf; g_dj.w = w; g_dj.h = h; g_dj.bh = tf->bh; g_dj.bc_mode = bc_mode; g_dj.srow = (size_t)wb * tf->bpb; g_dj.drow = (size_t)w * 4;
     g_dj.src = (const uint8_t *)src; g_dj.dst = dst; g_dj.bc = bc;
     g_dj.rows = (hb + (g_dec_n + 1) * 4 - 1) / ((g_dec_n + 1) * 4);
     if (bc) g_dj.rows = (g_dj.rows + 3) & ~3;      /* rows * bh texel rows: a multiple of 4, whole BC3 blocks per band */
@@ -1083,7 +1092,7 @@ static void tex_upload_memory(Tex *t, const Fmt *f) {
             tex_deswizzle_level(&L, l, p, tmp);
             if (t->prompt_atlas > 0 && l == 0 && layer == 0) prompts_patch(t->prompt_atlas, tmp, L.lvl_w[0], L.lvl_h[0], b->format);
             if (tf && tf->sw_decode) {
-                decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, NULL);
+                decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, NULL, 0);
                 tex_put(t, &sw, l, layer, 0, 0, 0, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin);
             } else tex_put(t, f, l, layer, 0, 0, 0, L.lvl_w[l], L.lvl_h[l], L.lvl_d[l], tmp);
             g_st.tex_bytes += (LONG64)lin;
@@ -6078,21 +6087,49 @@ int nvn_front_tex_changed(Tex *t, uint32_t gen) {
     g_st.tex_uploads++;
     return 1;
 }
-/* #54: the BC7 pack (tex_pack.c): bc7_textures in graphics.ini, on by default (MR_BC7_TEXTURES=0 or 1 wins), when
- * `mrbuild textures` has made one. */
+/* #54, #134: texture pack (tex_pack.c): checks MR_TEX_PACK_DIR first, then ../cache/wiiu (when wiiu_textures is on),
+ * then ../cache/bc7 (when bc7_textures is on). */
+static int g_live_bc7;
+void nvn_front_tex_set_live_bc7(int on) { g_live_bc7 = on != 0; }
 static int pack_on(void) {
     static volatile LONG on = -1;
     if (on < 0) {
         static SRWLOCK lock;
         AcquireSRWLockExclusive(&lock);
         if (on < 0) {
-            int want = getenv("MR_BC7_TEXTURES") ? atoi(getenv("MR_BC7_TEXTURES")) != 0 : gfx_options()->bc7_textures, n = want ? tex_pack_open("../cache/bc7") : 0;
-            if (want) printf(n ? "nvn_vk_tex: bc7_textures: %d converted textures in ../cache/bc7\n" : "nvn_vk_tex: bc7_textures is on, but there is no pack in ../cache/bc7 (%d): textures are decoded as without it\n", n);
+            int n = 0;
+            const char *ov = getenv("MR_TEX_PACK_DIR");
+            if (ov && *ov) {
+                n = tex_pack_open(ov);
+                if (n > 0) printf("nvn_vk_tex: texture pack: %d textures in %s\n", n, ov);
+                else printf("nvn_vk_tex: texture pack: none in %s\n", ov);
+            } else {
+                int want_wiiu = getenv("MR_WIIU_TEXTURES") ? atoi(getenv("MR_WIIU_TEXTURES")) != 0 : gfx_options()->wiiu_textures;
+                if (want_wiiu) {
+                    n = tex_pack_open("../cache/wiiu");
+                    if (n > 0) printf("nvn_vk_tex: wiiu_textures: %d Wii U textures in ../cache/wiiu\n", n);
+                }
+                if (n <= 0) {
+                    int want_bc7 = getenv("MR_BC7_TEXTURES") ? atoi(getenv("MR_BC7_TEXTURES")) != 0 : gfx_options()->bc7_textures;
+                    if (want_bc7) {
+                        n = tex_pack_open("../cache/bc7");
+                        if (n > 0) printf("nvn_vk_tex: bc7_textures: %d converted textures in ../cache/bc7\n", n);
+                    }
+                }
+            }
             on = n > 0;
         }
         ReleaseSRWLockExclusive(&lock);
     }
     return on;
+}
+int nvn_front_tex_pack_on(void) { return pack_on(); }
+static int pack_entry_kind(const TexPackEntry *e) {
+    if (!e) return 0;
+    if (e->out_fmt == 0x42) return 4;              /* BC1 (8 B/block) */
+    if (e->out_fmt == 0x44) return 5;              /* BC3 (16 B/block) */
+    if (e->out_fmt == 0x25) return 6;              /* RGBA8 (4 B/pixel) */
+    return 3;                                      /* BC7 (16 B/block, out_fmt == 0 / 0x4D) */
 }
 static LONG64 g_pack_hit, g_pack_miss, g_pack_ns, g_pack_redo, g_pack_lowq;
 static double g_pack_worst = 99;
@@ -6111,7 +6148,7 @@ static const TexPackEntry *pack_find(const Tex *t, const uint8_t *src) {
  * loading a save on 16 threads left 51 textures to be decoded at their draw (699 made or read at their use in play frames,
  * a 182 ms frame), with 8: none (38, 59 ms). MR_TEXPREP_CHECK=1 (test) decodes again at the draw and
  * compares; MR_TEXPACK_CHECK=1 (test) compares the pack's texels with the decode and prints the worst level. */
-typedef struct TexPrep { struct TexPrep *next; Tex *t; const uint8_t *src; size_t size, bytes; uint8_t *snap, *out; volatile LONG owner; int ok, kind; } TexPrep;
+typedef struct TexPrep { struct TexPrep *next; Tex *t; const uint8_t *src; size_t size, bytes; uint8_t *snap, *out; volatile LONG owner; int ok, kind, pack_only; } TexPrep;
 static TexPrep *g_tp_head, *g_tp_tail;
 static CRITICAL_SECTION g_tp_lock;
 static HANDLE g_tp_go;
@@ -6131,12 +6168,14 @@ static void tp_free(TexPrep *j) { if (j->ok) InterlockedAdd64(&g_tp_held, -(LONG
 static void tp_decode(TexPrep *j) {
     Tex *t = j->t;
     TexLayout L;
-    size_t total_bc = 0, total_rgba = 0, max_lin = 0, tmp_n = 0;
+    size_t total_bc = 0, total_bc1 = 0, total_rgba = 0, max_lin = 0, tmp_n = 0;
     tex_lay(&t->b, &L);
     int levels = nvn_front_tex_levels(t);
     for (int l = 0; l < levels && l < L.levels; l++) {
         size_t lin = L.lvl_linear_size[l], rgba = (size_t)L.lvl_w[l] * L.lvl_h[l] * 4;
-        total_bc += (size_t)L.layers * ((L.lvl_w[l] + 3) / 4) * ((L.lvl_h[l] + 3) / 4) * 16;
+        size_t blks = (size_t)L.layers * ((L.lvl_w[l] + 3) / 4) * ((L.lvl_h[l] + 3) / 4);
+        total_bc += blks * 16;
+        total_bc1 += blks * 8;
         total_rgba += (size_t)L.layers * rgba;
         if (lin > max_lin) max_lin = lin;
         if (lin + rgba > tmp_n) tmp_n = lin + rgba;
@@ -6144,19 +6183,22 @@ static void tp_decode(TexPrep *j) {
     j->snap = malloc(j->size);
     if (!j->snap) return;
     memcpy(j->snap, j->src, j->size);
-    int use_rgba = 0;
+    int use_rgba = 0, use_bc7 = g_live_bc7;
     if (pack_on()) {
         const TexPackEntry *e = pack_find(t, j->snap);
-        if (e && e->raw == total_bc) {
-            j->out = malloc(total_bc);
+        int pk = pack_entry_kind(e);
+        size_t need_raw = pk == 4 ? total_bc1 : pk == 6 ? total_rgba : total_bc;
+        if (e && (!j->pack_only || pk >= 4) && e->raw == need_raw) {
+            j->out = malloc(need_raw);
             if (j->out && tex_pack_read(e, j->out)) {
                 InterlockedIncrement64(&g_pack_hit);
-                j->bytes = total_bc; j->kind = 3; j->ok = 1;
-                InterlockedAdd64(&g_tp_held, (LONG64)(total_bc + j->size));
+                j->bytes = need_raw; j->kind = pk; j->ok = 1;
+                InterlockedAdd64(&g_tp_held, (LONG64)(need_raw + j->size));
                 return;
             }
             free(j->out); j->out = NULL;
         }
+        if (j->pack_only) return;                  /* ASTC-capable GPU: pack miss keeps native ASTC, no CPU decode */
         InterlockedIncrement64(&g_pack_miss);
         if (g_pack_miss_rgba + (LONG64)total_rgba <= PACK_MISS_RGBA_MAX) use_rgba = 1;
     }
@@ -6173,12 +6215,13 @@ static void tp_decode(TexPrep *j) {
                 o += (size_t)L.lvl_w[l] * L.lvl_h[l] * 4;
             } else {
                 tex_decode_rgba8(t->b.format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + L.lvl_linear_size[l]);
-                tex_encode_bc3(tmp + L.lvl_linear_size[l], L.lvl_w[l], L.lvl_h[l], o);
+                if (use_bc7) tex_encode_bc7(tmp + L.lvl_linear_size[l], L.lvl_w[l], L.lvl_h[l], o);
+                else tex_encode_bc3(tmp + L.lvl_linear_size[l], L.lvl_w[l], L.lvl_h[l], o);
                 o += (size_t)((L.lvl_w[l] + 3) / 4) * ((L.lvl_h[l] + 3) / 4) * 16;
             }
         }
     free(tmp);
-    j->bytes = total; j->kind = use_rgba ? 1 : 2; j->ok = 1;
+    j->bytes = total; j->kind = use_rgba ? 1 : use_bc7 ? 3 : 2; j->ok = 1;
     InterlockedAdd64(&g_tp_held, (LONG64)(total + j->size));
 }
 static DWORD WINAPI tp_worker(LPVOID a) {
@@ -6197,7 +6240,7 @@ static DWORD WINAPI tp_worker(LPVOID a) {
     }
     return 0;
 }
-int nvn_front_tex_prep(Tex *t, size_t *bytes) {
+int nvn_front_tex_prep(Tex *t, size_t *bytes, int pack_only) {
     TexPrep *j = t->prep;
     if (j) {
         if (!j->owner) return 0;
@@ -6219,7 +6262,7 @@ int nvn_front_tex_prep(Tex *t, size_t *bytes) {
     if (g_tp_held > TP_HELD_MAX) return 0;
     j = calloc(1, sizeof *j);
     if (!j) return -1;
-    j->t = t; j->src = src; j->size = t->data_size;
+    j->t = t; j->src = src; j->size = t->data_size; j->pack_only = pack_only != 0;
     t->prep = j;
     EnterCriticalSection(&g_tp_lock);
     if (g_tp_tail) g_tp_tail->next = j; else g_tp_head = j;
@@ -6229,25 +6272,36 @@ int nvn_front_tex_prep(Tex *t, size_t *bytes) {
     for (int k = 1; k < g_tp_n && g_tp_head; k++) SetEvent(g_tp_go);
     return 0;
 }
-/* A new ASTC image while the BC7 pack is on: 3 = BC7 from the pack; 1 = lossless RGBA8 (a pack miss, e.g. a mod texture,
- * kept out of lossy BC3 while within PACK_MISS_RGBA_MAX); 0 = BC3 (pack off, or over the RGBA8 cap). What a finished job
- * found holds; a read at the use then finds the same bytes, or (for BC7 rewritten by the game) tex_encode_bc7 makes blocks. */
+/* A new ASTC image on a GPU without ASTC: 4/5/6/3 = BC1/BC3/RGBA8/BC7 from the pack; 1 = lossless RGBA8 (a pack miss,
+ * e.g. a mod texture, while within PACK_MISS_RGBA_MAX); 3 = live BC7 fallback (#134); 0 = live BC3 fallback. */
 int nvn_front_tex_bc7(Tex *t) {
-    if (!pack_on()) return 0;
+    if (!pack_on()) return g_live_bc7 ? 3 : 0;
     TexPrep *j = t->prep;
     if (j && j->owner && j->ok) {
-        if (j->kind == 3) return 3;
+        if (j->kind >= 3) return j->kind;
         if (j->kind == 1) { InterlockedAdd64(&g_pack_miss_rgba, (LONG64)j->bytes); return 1; }
-        return 0;
+        return g_live_bc7 ? 3 : 0;
     }
     const uint8_t *src = t->b.packaged ? P(t->b.packaged) : t->mem;
-    if (!src || !t->data_size || (!t->b.packaged && t->limit && src + t->data_size > t->limit)) return 0;
-    if (pack_find(t, src) != NULL) return 3;
+    if (!src || !t->data_size || (!t->b.packaged && t->limit && src + t->data_size > t->limit)) return g_live_bc7 ? 3 : 0;
+    const TexPackEntry *e = pack_find(t, src);
+    if (e) return pack_entry_kind(e);
     TexLayout L;
     tex_lay(&t->b, &L);
     size_t rgba = tex_rgba_bytes(t, &L, nvn_front_tex_levels(t));
     if (g_pack_miss_rgba + (LONG64)rgba <= PACK_MISS_RGBA_MAX) { InterlockedAdd64(&g_pack_miss_rgba, (LONG64)rgba); return 1; }
-    return 0;
+    return g_live_bc7 ? 3 : 0;
+}
+/* For ASTC-capable GPUs: only override when the texture hits a Wii U pack (BC1/BC3/RGBA8 replacing ASTC 8x8). */
+int nvn_front_tex_pack_override(Tex *t) {
+    if (!pack_on()) return 0;
+    TexPrep *j = t->prep;
+    if (j && j->owner) return (j->ok && j->kind >= 4) ? j->kind : 0;
+    const uint8_t *src = t->b.packaged ? P(t->b.packaged) : t->mem;
+    if (!src || !t->data_size || (!t->b.packaged && t->limit && src + t->data_size > t->limit)) return 0;
+    const TexPackEntry *e = pack_find(t, src);
+    int k = pack_entry_kind(e);
+    return k >= 4 ? k : 0;
 }
 void nvn_front_tex_prep_drop(Tex *t) {
     TexPrep *j = t->prep;
@@ -6267,7 +6321,7 @@ static TexPrep *tp_take(Tex *t, const uint8_t *src) {
     return NULL;
 }
 void nvn_front_tex_prep_report(void) {
-    if (pack_on()) printf("nvn_vk_tex: bc7_textures: %lld textures from the pack, %lld not in it, %lld read again after the game changed them\n", (long long)g_pack_hit, (long long)g_pack_miss, (long long)g_pack_redo);
+    if (pack_on()) printf("nvn_vk_tex: texture pack: %lld textures from the pack, %lld not in it, %lld read again after the game changed them\n", (long long)g_pack_hit, (long long)g_pack_miss, (long long)g_pack_redo);
     if (getenv("MR_TEXPACK_CHECK")) printf("nvn_vk_tex: TEST: pack against decode: worst level %.1f dB, %lld levels under 30 dB\n", g_pack_worst, (long long)g_pack_lowq);
     if (g_tp_n > 0) { LARGE_INTEGER q; QueryPerformanceFrequency(&q); printf("nvn_vk_tex: workers %.1f ms in all\n", (double)g_pack_ns * 1000.0 / (double)q.QuadPart); }
     if (g_tp_n > 0) printf("nvn_vk_tex: decoded ahead by %d threads: %lld used, %lld stale (the memory changed), %lld not finished at their use\n", g_tp_n, (long long)g_tp_hit, (long long)g_tp_stale, (long long)g_tp_late);
@@ -6300,30 +6354,32 @@ int nvn_front_tex_read(Tex *t, int decode, nvn_front_put_fn *put) {
         if (redo < 0) redo = getenv("MR_TEXPACK_REDO") != NULL;
         if (redo && decode == 3 && (tex_pack_hash(src, t->data_size) >> 7 & 1)) { if (pj) { tp_free(pj); pj = NULL; } pb = NULL; g_pack_redo++; goto encode; }
     }
-    if (decode == 3 && !pb) {                       /* stored as BC7 and not read ahead: from the pack, if it has these bytes */
-        const TexPackEntry *e = t->data_size ? pack_find(t, src) : NULL;
-        if (e && (pack = malloc(e->raw)) && tex_pack_read(e, pack)) { pb = pack; InterlockedIncrement64(&g_pack_hit); }
-        else { free(pack); pack = NULL; g_pack_redo++; }
+    if (decode >= 3 && !pb) {                       /* stored in pack format and not read ahead: from the pack, if it has these bytes */
+        const TexPackEntry *e = (pack_on() && t->data_size) ? pack_find(t, src) : NULL;
+        if (e && pack_entry_kind(e) == decode && (pack = malloc(e->raw)) && tex_pack_read(e, pack)) { pb = pack; InterlockedIncrement64(&g_pack_hit); }
+        else { free(pack); pack = NULL; if (pack_on()) g_pack_redo++; }
     }
 encode:
     for (int layer = 0; layer < L.layers; layer++) {
         for (int l = 0; l < levels && l < L.levels; l++) {
             const uint8_t *p = tex_level_ptr(&L, src, l, layer);
-            size_t lin = L.lvl_linear_size[l], rgba = (size_t)L.lvl_w[l] * L.lvl_h[l] * 4, bc3 = (size_t)((L.lvl_w[l] + 3) / 4) * ((L.lvl_h[l] + 3) / 4) * 16,
+            size_t lin = L.lvl_linear_size[l], rgba = (size_t)L.lvl_w[l] * L.lvl_h[l] * 4,
+                   blks = (size_t)((L.lvl_w[l] + 3) / 4) * ((L.lvl_h[l] + 3) / 4),
+                   bc3 = blks * 16, bc1 = blks * 8,
                    need = lin + (decode ? rgba : 0) + (decode >= 2 ? bc3 : 0) + (decode == 3 ? rgba : 0);
             if (pb) {
                 static int chk = -1, pchk = -1;
                 if (chk < 0) { chk = getenv("MR_TEXPREP_CHECK") != NULL; pchk = getenv("MR_TEXPACK_CHECK") != NULL; }
-                if (chk && (decode == 1 || decode == 2)) {      /* TEST ONLY */
+                if (chk && (decode == 1 || decode == 2 || decode == 3)) {      /* TEST ONLY */
                     if (need > tmp_cap) { tmp_cap = need * 2; tmp = realloc(tmp, tmp_cap); }
                     tex_deswizzle_level(&L, l, p, tmp);
-                    decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, decode == 2 ? tmp + lin + rgba : NULL);
+                    decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, decode >= 2 ? tmp + lin + rgba : NULL, decode);
                     if (memcmp(decode == 1 ? tmp + lin : tmp + lin + rgba, pb, decode == 1 ? rgba : bc3)) g_tp_diff++;
                 }
                 if (pchk && decode == 3) {     /* TEST ONLY: the pack's level against the ASTC decode, RGBA */
                     if (need > tmp_cap) { tmp_cap = need * 2; tmp = realloc(tmp, tmp_cap); }
                     tex_deswizzle_level(&L, l, p, tmp);
-                    decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, NULL);
+                    decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, NULL, 0);
                     tex_decode_rgba8(0x4D, pb, L.lvl_w[l], L.lvl_h[l], tmp + lin + rgba);
                     double se = 0;
                     for (size_t i = 0; i < rgba; i++) { double d = (double)tmp[lin + i] - tmp[lin + rgba + i]; se += d * d; }
@@ -6331,8 +6387,8 @@ encode:
                     if (db < g_pack_worst) g_pack_worst = db;
                     if (db < 30) { g_pack_lowq++; printf("nvn_vk_tex: TEST: format 0x%x %dx%d level %d: %.1f dB against the decode\n", b->format, L.lvl_w[l], L.lvl_h[l], l, db); }
                 }
-                size_t out_n = decode == 1 ? rgba : bc3;
-                put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, pb, out_n, decode == 1, 0);
+                size_t out_n = (decode == 1 || decode == 6) ? rgba : decode == 4 ? bc1 : bc3;
+                put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, pb, out_n, (decode == 1 || decode == 6), 0);
                 pb += out_n;
                 g_st.tex_bytes += (LONG64)lin;
                 continue;
@@ -6355,12 +6411,14 @@ encode:
             if (t->prompt_atlas > 0 && l == 0 && layer == 0) prompts_patch(t->prompt_atlas, tmp, L.lvl_w[0], L.lvl_h[0], b->format);
             if (decode) {
                 unsigned bad0 = tex_astc_bad_blocks;
-                decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, decode == 2 ? tmp + lin + rgba : NULL);      /* 3: tex_encode_bc7 below */
+                int par_mode = (decode == 3) ? 3 : (decode == 2 || decode == 4 || decode == 5) ? 2 : 0;
+                decode_par(b->format, tmp, L.lvl_w[l], L.lvl_h[l], tmp + lin, par_mode ? tmp + lin + rgba : NULL, par_mode);
                 if (tex_astc_bad_blocks != bad0 && getenv("MR_ASTC_LOG"))      /* TEST ONLY: which texture and level the rejected blocks came from */
                     printf("tex_decode: TEST: %u rejected in format 0x%x %dx%d level %d of %d layer %d, layout %02x %02x %02x %02x %02x %02x %02x %02x, flags 0x%x\n", tex_astc_bad_blocks - bad0, b->format, b->width, b->height, l, L.levels, layer,
                            b->layout[0], b->layout[1], b->layout[2], b->layout[3], b->layout[4], b->layout[5], b->layout[6], b->layout[7], (unsigned)b->flags);
-                if (decode == 3) { tex_encode_bc7(tmp + lin, L.lvl_w[l], L.lvl_h[l], tmp + lin + rgba); put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin + rgba, bc3, 0, 0); }      /* #54 */
-                else if (decode == 2) put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin + rgba, bc3, 0, 0);      /* [issue 22] BC3 blocks */
+                if (decode == 3) put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin + rgba, bc3, 0, 0);      /* #54/#134: BC7 blocks */
+                else if (decode == 4) { uint8_t *b3 = tmp + lin + rgba; for (size_t k = 0; k < blks; k++) memmove(b3 + k * 8, b3 + k * 16 + 8, 8); put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, b3, bc1, 0, 0); }
+                else if (decode == 2 || decode == 5) put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin + rgba, bc3, 0, 0);      /* [issue 22] BC3 blocks */
                 else put(t, l, layer, L.lvl_w[l], L.lvl_h[l], 1, tmp + lin, rgba, 1, 0);
             } else put(t, l, layer, L.lvl_w[l], L.lvl_h[l], L.lvl_d[l], tmp, lin, 0, 0);
             g_st.tex_bytes += (LONG64)lin;

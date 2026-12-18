@@ -144,6 +144,8 @@ private:
 	Rml::String app_name = APP_NAME;
 	Rml::String tex_note, tex_action, tex_switch;  // settings: the converted textures (#54); tex_switch: "Turn off"/"Turn on" (#136)
 	bool tex_remove = false;
+	Rml::String wiiu_note, wiiu_status, wiiu_switch; // settings: imported Wii U BC1/BC3 textures (#134)
+	bool wiiu_can_import = false, wiiu_remove = false;
 	Rml::String shortcut_note = "Starts the game straight away.";   // settings: the desktop shortcut (#143), then where it is
 	Rml::String vendor_note;               // settings, Upscaling: the vendors' upscaler files (mrbuild runtimes), or the download's state
 	Rml::String vendor_why;                // why the last download failed, whole
@@ -163,7 +165,8 @@ private:
 	int returned_code = -1;            // --returned <code>: the game just ended
 	std::mutex picked_mutex;
 	std::string picked_folder;         // from the file/folder dialog (another thread)
-	int picked_target = 0;             // 0 = dump, 1 = update_pkg, 2 = prod_keys
+	int picked_target = 0;             // 0 = dump, 1 = update_pkg, 2 = prod_keys, 3 = wiiu_disc, 4 = wiiu_folder, 5 = wiiu_keys
+	std::string wiiu_pending_dump;
 	bool picked = false;
 	SDL_AudioStream* sound_stream = nullptr;   // navigation sounds (issue 141): open from the first one until Play
 	bool sound_failed = false;
@@ -206,6 +209,10 @@ private:
 	void convert_textures();
 	void remove_textures();
 	void switch_textures();
+	void import_wiiu_textures(bool folder);
+	void start_wiiu_textures(const std::string& dump_path, const std::string& keys_path);
+	void switch_wiiu_textures();
+	void remove_wiiu_textures();
 	void get_runtimes(const char* vendor);
 	void toggle_mod(int index);
 	void check_dump();

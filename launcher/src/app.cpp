@@ -721,6 +721,11 @@ void App::bind_model()
 	c.Bind("tex_action", &tex_action);
 	c.Bind("tex_switch", &tex_switch);
 	c.Bind("tex_remove", &tex_remove);
+	c.Bind("wiiu_note", &wiiu_note);
+	c.Bind("wiiu_status", &wiiu_status);
+	c.Bind("wiiu_switch", &wiiu_switch);
+	c.Bind("wiiu_can_import", &wiiu_can_import);
+	c.Bind("wiiu_remove", &wiiu_remove);
 	c.Bind("shortcut_note", &shortcut_note);
 	c.Bind("vendor_note", &vendor_note);
 	c.Bind("vendor_why", &vendor_why);
@@ -760,6 +765,10 @@ void App::bind_model()
 	c.BindEventCallback("convert_textures", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { convert_textures(); });
 	c.BindEventCallback("switch_textures", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { switch_textures(); });
 	c.BindEventCallback("remove_textures", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { remove_textures(); });
+	c.BindEventCallback("import_wiiu_file", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { import_wiiu_textures(false); });
+	c.BindEventCallback("import_wiiu_folder", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { import_wiiu_textures(true); });
+	c.BindEventCallback("switch_wiiu_textures", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { switch_wiiu_textures(); });
+	c.BindEventCallback("remove_wiiu_textures", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { remove_wiiu_textures(); });
 	c.BindEventCallback("get_dlss", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { get_runtimes("nvidia"); });
 	c.BindEventCallback("get_fsr4", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { get_runtimes("amd"); });
 	c.BindEventCallback("get_xess", [this](Rml::DataModelHandle, Rml::Event&, const Rml::VariantList&) { get_runtimes("intel"); });
@@ -1777,6 +1786,35 @@ void App::refresh_settings(int bumped)
 	for (const char* v : {"tex_note", "tex_action", "tex_remove", "tex_switch"})
 		model.DirtyVariable(v);
 
+	// #134: optional Wii U BC1/BC3 textures replacing the Switch release's ASTC 8x8 textures
+	const std::string wdir = paths.build + "/cache/wiiu";
+	const double wused = folder_bytes(wdir);
+	const bool wcomplete = file_exists(wdir + "/complete");
+	const bool won = ini_get(paths.config + "/graphics.ini", "", "wiiu_textures", "on") == "on";
+	char wnote[320], wstat[96];
+	if (wcomplete && won)
+	{
+		std::snprintf(wnote, sizeof wnote, "Wii U textures in use: %.2f GB in build/cache/wiiu. Replaces the Switch version's ASTC 8x8 textures with the Wii U BC1/BC3 originals.", wused / 1e9);
+		std::snprintf(wstat, sizeof wstat, "In use (%.2f GB)", wused / 1e9);
+	}
+	else if (wcomplete)
+	{
+		std::snprintf(wnote, sizeof wnote, "Wii U textures turned off: %.2f GB kept in build/cache/wiiu. Turn them on to use them at the next start.", wused / 1e9);
+		std::snprintf(wstat, sizeof wstat, "Off, kept on disk (%.2f GB)", wused / 1e9);
+	}
+	else
+	{
+		std::snprintf(wnote, sizeof wnote, "Optional: if you own the Wii U version of Bayonetta 2, import its BC1/BC3 textures (~1.2 GB) from a .wux/.wud image or extracted folder to replace Switch ASTC 8x8 textures.");
+		std::snprintf(wstat, sizeof wstat, built ? "Not imported" : "Build the game first");
+	}
+	wiiu_note = wnote;
+	wiiu_status = wstat;
+	wiiu_can_import = built && !wcomplete;
+	wiiu_remove = wused > 0;
+	wiiu_switch = !wcomplete ? "" : won ? "Turn off" : "Turn on";
+	for (const char* v : {"wiiu_note", "wiiu_status", "wiiu_switch", "wiiu_can_import", "wiiu_remove"})
+		model.DirtyVariable(v);
+
 	// DLSS on Windows and Linux, FSR 4 and XeSS on Windows (mrbuild runtimes has their files)
 	VendorFetch& vf = vendor_fetch();
 	int gen;    // taken before the files are looked at: a download ending after that is shown at the next tick
@@ -1964,6 +2002,106 @@ void App::remove_textures()
 	ini_set(paths.config + "/graphics.ini", "", "bc7_textures", "off");
 	std::error_code ec;
 	std::filesystem::remove_all(paths.build + "/cache/bc7", ec);
+	refresh_settings();
+}
+
+static std::string find_wiiu_keys(const Paths& paths, const std::string& hint)
+{
+	namespace fs = std::filesystem;
+	std::vector<fs::path> cand;
+	if (!hint.empty())
+	{
+		fs::path hp(hint);
+		if (hp.has_parent_path())
+			cand.push_back(hp.parent_path() / "keys.txt");
+	}
+	cand.push_back(fs::path(paths.repo) / "keys.txt");
+	if (const char* home = std::getenv("HOME"))
+	{
+		fs::path h(home);
+		cand.push_back(h / ".local/share/Cemu/keys.txt");
+		cand.push_back(h / ".config/Cemu/keys.txt");
+		cand.push_back(h / "Downloads/keys.txt");
+	}
+	if (const char* app = std::getenv("APPDATA"))
+		cand.push_back(fs::path(app) / "Cemu/keys.txt");
+	for (const fs::path& p : cand)
+		if (file_exists(p.string()))
+			return p.string();
+	return {};
+}
+
+void App::import_wiiu_textures(bool folder)
+{
+	if (runner.running() || !built)
+		return;
+	if (folder)
+	{
+		SDL_ShowOpenFolderDialog(
+			[](void* user, const char* const* list, int) {
+				App* app = static_cast<App*>(user);
+				if (list && list[0])
+				{
+					std::lock_guard<std::mutex> lock(app->picked_mutex);
+					app->picked_folder = list[0];
+					app->picked_target = 4;
+					app->picked = true;
+				}
+			},
+			this, window, nullptr, false);
+		return;
+	}
+	static const SDL_DialogFileFilter wiiu_filters[] = {
+		{"Wii U disc image (.wux, .wud)", "wux;wud"},
+		{"All files", "*"},
+	};
+	SDL_ShowOpenFileDialog(
+		[](void* user, const char* const* list, int) {
+			App* app = static_cast<App*>(user);
+			if (list && list[0])
+			{
+				std::lock_guard<std::mutex> lock(app->picked_mutex);
+				app->picked_folder = list[0];
+				app->picked_target = 3;
+				app->picked = true;
+			}
+		},
+		this, window, wiiu_filters, 2, nullptr, false);
+}
+
+void App::start_wiiu_textures(const std::string& dump_path, const std::string& keys_path)
+{
+	if (runner.running() || !built || dump_path.empty())
+		return;
+	ini_set(paths.config + "/graphics.ini", "", "wiiu_textures", "on");
+	build_error.clear();
+	std::vector<std::string> args = {dump_path};
+	if (!keys_path.empty())
+	{
+		args.push_back("--keys");
+		args.push_back(keys_path);
+	}
+	if (runner.start(paths.repo, args, "wiiu-textures"))
+		job = Job::textures;
+	else
+		build_error = start_error(paths.repo);
+	go("build");
+}
+
+void App::switch_wiiu_textures()
+{
+	const std::string ini = paths.config + "/graphics.ini";
+	ini_set(ini, "", "wiiu_textures", ini_get(ini, "", "wiiu_textures", "on") == "on" ? "off" : "on");
+	refresh_settings();
+}
+
+void App::remove_wiiu_textures()
+{
+	if (runner.running())
+		return;
+	ini_set(paths.config + "/graphics.ini", "", "wiiu_textures", "off");
+	std::error_code ec;
+	std::filesystem::remove_all(paths.build + "/cache/wiiu", ec);
 	refresh_settings();
 }
 
@@ -2196,18 +2334,51 @@ void App::tick()
 		if (picked)
 		{
 			picked = false;
-			if (picked_target == 1)
-				update_pkg = picked_folder;
-			else if (picked_target == 2)
-				prod_keys = picked_folder;
+			if (picked_target == 3)
+			{
+				const std::string wk = find_wiiu_keys(paths, picked_folder);
+				if (!wk.empty())
+					start_wiiu_textures(picked_folder, wk);
+				else
+				{
+					wiiu_pending_dump = picked_folder;
+					static const SDL_DialogFileFilter key_filters[] = {
+						{"Wii U keys (keys.txt)", "txt"},
+						{"All files", "*"},
+					};
+					SDL_ShowOpenFileDialog(
+						[](void* user, const char* const* list, int) {
+							App* app = static_cast<App*>(user);
+							if (list && list[0])
+							{
+								std::lock_guard<std::mutex> lock(app->picked_mutex);
+								app->picked_folder = list[0];
+								app->picked_target = 5;
+								app->picked = true;
+							}
+						},
+						this, window, key_filters, 2, nullptr, false);
+				}
+			}
+			else if (picked_target == 4)
+				start_wiiu_textures(picked_folder, "");
+			else if (picked_target == 5)
+				start_wiiu_textures(wiiu_pending_dump, picked_folder);
 			else
-				dump = picked_folder;
-			if (dump_mode == 1 && picked_target != 2 && prod_keys.empty())
-				prod_keys = find_prod_keys(paths, picked_folder);
-			verified = false;
-			dump_modified = accept_modified = false;    // a new file or folder is checked as it is
-			for (const char* v : {"dump", "update_pkg", "prod_keys", "verified", "dump_modified", "accept_modified"})
-				model.DirtyVariable(v);
+			{
+				if (picked_target == 1)
+					update_pkg = picked_folder;
+				else if (picked_target == 2)
+					prod_keys = picked_folder;
+				else
+					dump = picked_folder;
+				if (dump_mode == 1 && picked_target != 2 && prod_keys.empty())
+					prod_keys = find_prod_keys(paths, picked_folder);
+				verified = false;
+				dump_modified = accept_modified = false;    // a new file or folder is checked as it is
+				for (const char* v : {"dump", "update_pkg", "prod_keys", "verified", "dump_modified", "accept_modified"})
+					model.DirtyVariable(v);
+			}
 		}
 	}
 	{
