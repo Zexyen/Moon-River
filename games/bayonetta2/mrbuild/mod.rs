@@ -8,6 +8,9 @@ use crate::lifter::Image;
 mod post_lift_impl;
 pub use post_lift_impl::post_lift;
 
+#[path = "wiiu_textures.rs"]
+pub mod wiiu_textures;
+
 /// the folder under games/
 pub const NAME: &str = "bayonetta2";
 
