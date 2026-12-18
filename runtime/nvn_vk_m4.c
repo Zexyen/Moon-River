@@ -33,7 +33,7 @@ typedef struct VStage {
 typedef struct { uint32_t magic; int32_t stage, code_len; uint32_t key[4], fo; uint64_t spv, hb; uint32_t cbufs, ssbos, ssbo_w, images, dep, tex_units, in_attr, out_attr; int32_t uses_alpha, nsmp; VSmp smp[64]; uint16_t img_fmt[8]; uint8_t img_type[8]; int32_t early; } StageRec;
 typedef struct { uint32_t magic, key[4], fo, dep, tex; uint64_t vh; } VarRec;      /* ..\cache\vk\stage\<stage>_<hb>.var: the variants of one code */
 #define STAGEREC_MAGIC (0x52545356u + MX_VK_VERSION)
-typedef struct { int stage, code_len, serial, rs, nograin; uint32_t hdr; const uint8_t *code, *cdata; uint32_t cdata_size, local[3], smem, lmem, tess[4]; } SSrc;      /* tess: the evaluation stage's mode (Stage.tess); rs: a fragment stage translated for a scale other than 1.0, kept here because a worker may build it after the scale changed */
+typedef struct { int stage, code_len, serial, rs, nograin, aa; uint32_t hdr; const uint8_t *code, *cdata; uint32_t cdata_size, local[3], smem, lmem, tess[4]; } SSrc;      /* tess: the evaluation stage's mode (Stage.tess); rs: a fragment stage translated for a scale other than 1.0, kept here because a worker may build it after the scale changed */
 static CRITICAL_SECTION g_sh_lock;
 static CONDITION_VARIABLE g_sh_cv, g_jq_cv;        /* g_sh_cv: something was finished; g_jq_cv: a job was queued */
 /* ---- Session 12: the freeze watchdog's wait registry (nvn_vk_wd.c writes the report). Every wait of ours that has no
@@ -135,12 +135,13 @@ static PFN_vkCmdSetSampleMaskEXT vkCmdSetSampleMaskEXT;
  * vignette; the jitter (c4[12]) then moves nothing. A mod's own shader is not recognised.
  * Issue 118: FX_DOWN, filterdownsample.pso and filterbloomwithdownsample.pso (shader.dat): the bloom's first step reads the
  * finished scene, where FSR runs (nvn_vk_fsr.c); the tonemaps are its fallback. */
-enum { FX_GRAIN = 1, FX_DOWN };
+enum { FX_GRAIN = 1, FX_DOWN, FX_AA };
 static int stage_fx(Stage *st) {
     if (st->fx_code != st->code) {
         uint64_t h = fnv(0xcbf29ce484222325ULL ^ 1u, st->code, (size_t)st->code_len);
         st->fx = h == 0x44931dbda608639dULL || h == 0x48c1d6be354413c1ULL || h == 0xe84083dddb26435cULL || h == 0xe3b5d8050915b977ULL ? FX_GRAIN
-               : h == 0x1a41284bacd70a1cULL || h == 0xa6fbe1d9cb8d40e5ULL ? FX_DOWN : 0;
+               : h == 0x1a41284bacd70a1cULL || h == 0xa6fbe1d9cb8d40e5ULL ? FX_DOWN
+               : h == 0x7417553987c23fd4ULL || h == 0xa9038719bb50c954ULL ? FX_AA : 0;      /* issue 51: Bayonetta 2's cutscene edge filter (aa_stage_text) */
         st->fx_code = st->code;
     }
     return st->fx;
@@ -152,6 +153,7 @@ static int ssrc_of(SSrc *o, const Prog *p, int s) {
     if (!st->code || st->code_len <= 0) return 0;
     o->stage = s; o->code = st->code; o->code_len = st->code_len; o->serial = p->serial; o->rs = s == 1 && RS_ON;
     o->nograin = s == 1 && gfx_options()->no_film_grain && stage_fx((Stage *)st) == FX_GRAIN;
+    o->aa = o->rs && stage_fx((Stage *)st) == FX_AA && !(getenv("MR_VK_AA_STEPS") && !atoi(getenv("MR_VK_AA_STEPS")));      /* issue 51; TEST: MR_VK_AA_STEPS=0 = the steps as they were */
     o->hdr = s == 1 ? stage_hdr((Stage *)st) : 0;
     if (st->ctl[3] && st->ctl[4]) { o->cdata = st->code - (s == 5 ? 0 : 0x30) + st->ctl[4]; o->cdata_size = st->ctl[3]; }      /* a compute stage has no program header */
     memcpy(o->local, st->local, sizeof o->local); o->smem = st->smem_bytes; o->lmem = st->lmem_bytes; memcpy(o->tess, st->tess, sizeof o->tess);
@@ -195,6 +197,7 @@ static uint64_t ssrc_hb(const SSrc *o) {
     if (o->hdr) { h = fnv(h, "hdr3", 4); h = fnv(h, &o->hdr, 4); }      /* [moonriver] HDR: another translation per peak / white; without it the hash is the one it always was */
     if (o->stage == 1 && vk_earlyz_off()) h = fnv(h, "ez0", 3);      /* mx_translate: fragment stages without early fragment tests are another translation */
     if (o->stage == 1 && mx_quadtest()) { uint32_t qt = (uint32_t)mx_quadtest(); h = fnv(h, "qt1", 3); h = fnv(h, &qt, 4); }      /* [issue 161] the in-order variant is another translation; without it the hash is the one it always was */
+    if (o->aa) h = fnv(h, "aa1", 3);      /* issue 51: another translation at a scale; every other stage keeps its hash */
     if (o->nograin) h = fnv(h, "ng1", 3);      /* issue 86: another translation; with the grain on the hash is the one it always was */
     if (vk_lone_lane(o->stage)) h = fnv(h, "ll1", 3);      /* [moonriver] MxIn.lone_lane is another translation; where the GPU has subgroups in the stage the hash is the one it always was */
     if (o->rs) h = fnv(h, "rs3", 3);      /* track O: the fragment stages of a run with an internal resolution scale are another translation (MxIn.screen_scale); at 1.0 the hash is the one it always was */
@@ -412,6 +415,30 @@ static void hdr_stage_text(char **glsl, uint32_t var) {
     free(t);
     *glsl = o;
 }
+/* issue 51: Bayonetta 2's cutscene edge filter (two fragment stages, stage_fx FX_AA: edge detection, then the blend) steps
+ * through the picture in constants of the console's 1280x720: 1, 1.5, 3.5, 5.5 and 7.5 pixels. On a scaled image a step
+ * was that many times too wide (3 to 22 pixels at 3.0) and edges got a second, blurry copy. The constants are multiplied
+ * by 1280 / width and 720 / height of the image the stage reads, so a step is the image's pixel again; 1.0 at the game's size. */
+static void aa_stage_text(char **glsl) {
+    static const uint32_t kx[5] = {0x3a4ccccd, 0x3a99999a, 0x3b333333, 0x3b8ccccd, 0x3bc00000}, ky[5] = {0x3ab60b61, 0x3b088889, 0x3b9f49f5, 0x3bfa4fa5, 0x3c2aaaab};
+    static const char def[] = "#define mx_aa_x (1280.0 / float(textureSize(mx_t0_sampler2D, 0).x))\n#define mx_aa_y (720.0 / float(textureSize(mx_t0_sampler2D, 0).y))\n";
+    char *t = *glsl, *m = strstr(t, "\nvoid main() {"), *o, *w;
+    int n = 0;
+    if (!m || !strstr(t, "uniform sampler2D mx_t0_sampler2D;") || !(o = malloc(strlen(t) * 2 + sizeof def))) return;
+    memcpy(o, t, (size_t)(m + 1 - t)); w = o + (m + 1 - t);
+    memcpy(w, def, sizeof def - 1); w += sizeof def - 1;
+    for (const char *r = m + 1; *r; ) {
+        unsigned v; int axis = 0;
+        if (!strncmp(r, "F(0x", 4) && sscanf(r + 4, "%8x", &v) == 1 && !strncmp(r + 12, "u)", 2)) {
+            for (int i = 0; i < 5; i++) { if ((v & 0x7fffffffu) == kx[i]) axis = 1; if ((v & 0x7fffffffu) == ky[i]) axis = 2; }
+            if (axis) { w += sprintf(w, "(%.14s * mx_aa_%c)", r, axis == 1 ? 'x' : 'y'); r += 14; n++; continue; }
+        }
+        *w++ = *r++;
+    }
+    *w = 0;
+    free(t); *glsl = o;
+    { static int said; if (!said++) { printf("nvn_vk_scale: cutscene edge filter: its 1280x720 steps follow the scaled image (%d constants in the first stage; issue 51)\n", n); fflush(stdout); } }
+}
 static void vstage_build(VStage *v, const SSrc *src) {
     int s = v->stage, done = 0;
     char path[128];
@@ -449,6 +476,7 @@ static void vstage_build(VStage *v, const SSrc *src) {
         else {
             uint64_t spv_hash = 0;
             if (src->hdr) hdr_stage_text(&out.glsl, src->hdr);      /* [moonriver] before the grain's text goes */
+            if (src->aa) aa_stage_text(&out.glsl);      /* issue 51 */
             if (src->nograin) { char *g = strstr(out.glsl, "(F(c4[13u]))"); if (g) memcpy(g, "(0.0       )", 12); }      /* issue 86, stage_fx */
             if (getenv("MR_VK_GLSLDUMP")) {          /* [Recomps#1] TEST ONLY: MR_VK_GLSLDUMP (nvn_vk_draw.c), named by the variant hash v->h gets below */
                 uint32_t dep = s == 0 ? out.int_dep : 0, ck[4] = { v->key[0] & dep, v->key[1] & dep, v->key[2] & out.tex_units, v->key[3] & out.tex_units };
