@@ -63,6 +63,7 @@ void recomps_mouse_cam(Ctx *c, int site);
 uint32_t recomps_sf_override(uint64_t player, uint32_t mode);
 uint32_t recomps_sf_vis_mode(uint64_t player, uint64_t slot, uint32_t mode);
 uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle);
+void recomps_model_lod(uint64_t model);
 "#;
 
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
@@ -1230,6 +1231,17 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             .ok_or_else(|| format!("post_lift: sf_gun override site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
         ls[i] = patch_sf_override_line(lab, &ls[i])?;
     }
+    for &(fn_hex, lab, body, hook, after) in MODEL_LOD_SITES {
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        let (lo, hi) = func_range(ls, fn_hex)?;
+        let pfx = format!("L_{}:", lab);
+        let i = (lo..hi)
+            .find(|&k| ls[k].starts_with(&pfx))
+            .ok_or_else(|| format!("post_lift: model_lod site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
+        ls[i] = patch_hook_line(lab, body, hook, after, "model_lod", &ls[i])?;
+    }
 
     // Write modified c_*.c files (c_*.c uses per-file minimal declarations instead of funcs.h,
     // so declare the post_lift runtime helpers directly in every modified file)
@@ -1255,7 +1267,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
     }
 
     log(format!(
-        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites, sf_gun {} sites)",
+        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites, sf_gun {} sites, model_lod {} sites)",
         modified.len(),
         nticks,
         nrl,
@@ -1267,6 +1279,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         nrebind,
         MOUSE_CAM_SITES.len(),
         SF_HOOK_SITES.len() + SF_OVERRIDE_SITES.len(),
+        MODEL_LOD_SITES.len(),
     ));
     Ok(())
 }
@@ -1485,6 +1498,17 @@ fn patch_sf_override_line(lab: &str, old: &str) -> Result<String, String> {
     out.push_str(mark);
     Ok(out)
 }
+
+/// Model detail / LOD hook (model_lod = highest, game_shim_eh.c recomps_model_lod):
+/// f_7100953bc4 calls f_7100962708 (LOD selector) and applies parent-LOD inheritance before L_7100953cec;
+/// hooking right after L_7100953cec runs before the hidden test (L_7100953cf0), shadow LOD, and mesh submission.
+const MODEL_LOD_SITES: &[(&str, &str, &str, &str, bool)] = &[(
+    "7100953bc4",
+    "7100953cec",
+    "{  uint64_t a = c->x[19] + 704ULL; wr32(a, 0U);  }",
+    "recomps_model_lod(c->x[19]);",
+    true,
+)];
 
 /// Live achievement evaluation sites (after save_obj state mutations):
 ///   - f_7100d943b4: chapter record clear / Play History commit (writes slot + 68 = 3)
@@ -2205,5 +2229,23 @@ mod tests {
                 .unwrap(),
             vis
         );
+    }
+
+    #[test]
+    fn model_lod_patch_site_and_idempotent() {
+        for &(_, lab, body, hook, after) in MODEL_LOD_SITES {
+            let out = patch_hook_line(lab, body, hook, after, "model_lod", &format!("L_{}: {}", lab, body)).unwrap();
+            assert_eq!(out, format!("L_{}: {} {}   /* [model_lod] */", lab, body, hook));
+            assert_eq!(patch_hook_line(lab, body, hook, after, "model_lod", &out).unwrap(), out);
+        }
+        assert!(patch_hook_line(
+            "7100953cec",
+            MODEL_LOD_SITES[0].2,
+            MODEL_LOD_SITES[0].3,
+            MODEL_LOD_SITES[0].4,
+            "model_lod",
+            "L_7100953cec: return;",
+        )
+        .is_err());
     }
 }

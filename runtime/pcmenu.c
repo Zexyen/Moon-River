@@ -53,6 +53,7 @@ static const unsigned char k_font_uib[] = {
 
 extern volatile LONG g_guest_frozen;                       /* hostrt.c */
 extern volatile LONG g_display_close;                      /* display.c: the window is being closed (the game must run to exit) */
+__declspec(dllimport) extern volatile int game_model_lod;  /* game_shim_eh.c (the game library) */
 void nnhid_menu_read(uint64_t *buttons, int *lx, int *ly, int swap_ab);       /* nnhid.c */
 int nnhid_menu_key(int vk);
 int nnhid_menu_any_vk(void);
@@ -91,7 +92,7 @@ int prompts_control_type(void);
 /* A_PROMPTS, A_MENU_SWAP, A_DEADZONE: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse).
  * A_QUIT: ends the game. A_PRESET / A_BIND: page 1 (Controller). A_KB_RESET..A_KB: page 2 (Keyboard & Mouse). */
 enum {
-    A_LIVE, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_GFX_PRESET, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_DEADZONE, A_PAGE, A_QUIT,
+    A_LIVE, A_MODEL, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_GFX_PRESET, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_DEADZONE, A_PAGE, A_QUIT,
     A_PRESET, A_BIND,
     A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_MOUSE_SPIN, A_KB
 };
@@ -123,6 +124,8 @@ static const Row k_rows[] = {
      {"360p", "540p", "720p", "900p", "1080p", "1440p", "1800p", "4K"}, 0},
     {"shadow_scale", "Shadow resolution", "Shadow map resolution multiplier. Higher values sharpen shadows at extra GPU and VRAM cost. Applies when this panel closes.", "MR_SHADOW_SCALE", "1", A_SCALE, 0,
      {"1", "2", "4"}, {"1\xC3\x97 (Native)", "2\xC3\x97 (High)", "4\xC3\x97 (Ultra)"}, 0},
+    {"model_lod", "Model detail", "Game: models lose detail with distance and far ones disappear, as on the console. Highest: models keep their finest detail at any distance and far ones stay drawn; weaker GPUs may lose frame rate. Applies live.", "MR_MODEL_LOD", "game", A_MODEL, 0,
+     {"game", "highest"}, {"Game", "Highest"}, 0},
     {"upscaler", "Upscaling", "Experimental: FSR 3.1, DLSS, FSR 4 or XeSS. Native AA smooths edges; Quality to Ultra Performance upscale to internal resolution (above 720p; the scene is never drawn below 720p). DLAA and DLSS (Windows and Linux), FSR 4 and XeSS (Windows) need their vendor's files beside moon-river-launcher (Get DLSS, Get FSR 4 and Get XeSS in the launcher's Upscaling settings download them), else FSR 3.1 runs. Applies when this panel closes.", "MR_UPSCALER", "off", A_SCALE, 0,
      {"off", "fsr3", "fsr3_quality", "fsr3_balanced", "fsr3_performance", "fsr3_ultra_performance", "dlaa", "dlss_quality", "dlss_balanced", "dlss_performance", "dlss_ultra_performance",
       "fsr4", "fsr4_quality", "fsr4_balanced", "fsr4_performance", "fsr4_ultra_performance", "xess", "xess_quality", "xess_balanced", "xess_performance", "xess_ultra_performance"},
@@ -338,10 +341,10 @@ static void gfx_preset_sync(int init) {
     }
 }
 static void gfx_preset_rows_sync(const GfxPreset *p) {
-    const char *const keys[5] = {"resolution_scale", "shadow_scale", "hud_upscale", "ambient_occlusion", "deband"};
-    const char *const vals[5] = {p->resolution_scale, p->shadow_scale, p->hud_upscale, p->ambient_occlusion, p->deband};
+    const char *const keys[6] = {"resolution_scale", "shadow_scale", "hud_upscale", "ambient_occlusion", "deband", "model_lod"};
+    const char *const vals[6] = {p->resolution_scale, p->shadow_scale, p->hud_upscale, p->ambient_occlusion, p->deband, p->model_lod};
     for (int j = 0; j < NROW; j++) {
-        for (int m = 0; m < 5; m++) {
+        for (int m = 0; m < 6; m++) {
             if (!strcmp(k_rows[j].key, keys[m])) {
                 if ((g_cur[j] = find_val(j, vals[m])) < 0) snprintf(g_raw[j], sizeof g_raw[j], "%s", vals[m]);
                 break;
@@ -1857,16 +1860,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
         return;
     }
     if (r->apply == A_PRESET) {
-        if (r->apply == A_GFX_PRESET) {
         if (k == g_cur[i]) return;
-        if (!gfx_preset_apply(k)) return;
-        gfx_preset_rows_sync(&gfx_presets()[k]);
-        gfx_preset_sync(0);
-        if (!g_open) add_work(4);
-        printf("pcmenu: graphics_preset = %s (%s)\n", r->val[k], row_restart(i) ? "applies when the panel closes" : "applied");
-        return;
-    }
-    if (k == g_cur[i]) return;
         if (k == 0) {
             if (!nnpad_bind_set(NULL)) return;
             g_b_on = 0;
@@ -1885,6 +1879,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     if (r->apply == A_GFX_PRESET) {
         if (k == g_cur[i]) return;
         if (!gfx_preset_apply(k)) return;
+        game_model_lod = gfx_options()->model_lod_high ? 2 : 1;
         gfx_preset_rows_sync(&gfx_presets()[k]);
         gfx_preset_sync(0);
         if (!g_open) add_work(4);
@@ -1905,6 +1900,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     if (!ok) return;
     g_cur[i] = k;
     switch (r->apply) {
+    case A_MODEL: game_model_lod = gfx_options()->model_lod_high ? 2 : 1; break;
     case A_VSYNC: display_vsync_apply(); add_work(2); break;
     case A_WINDOW: if (g_lock_why[i + 1] != 1) g_lock_why[i + 1] = k ? 3 : 0;      /* the size row below: borderless and fullscreen take the monitor's */
         /* fallthrough */

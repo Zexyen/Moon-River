@@ -7,6 +7,7 @@
 #include <sys/stat.h>
 
 volatile LONG g_guest_frozen, g_display_close;
+volatile int game_model_lod;
 static int g_vsync_applied, g_win_applied;
 void nnhid_menu_read(uint64_t *b, int *lx, int *ly, int swap_ab) { (void)swap_ab; *b = 0; *lx = *ly = 0; }
 int nnhid_menu_key(int vk) { (void)vk; return 0; }
@@ -221,33 +222,42 @@ int main(int argc, char **argv) {
     change(hur, 1, 0); assert(gfx_options()->hud_upscale == 4 && !row_restart(hur) && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "4x"));
     assert(gfx_option_set("hud_upscale", "bogus") && gfx_options()->hud_upscale == 0);
     set_value(hur, 0); assert(gfx_options()->hud_upscale == 0 && gfx_ini_get("hud_upscale", buf, sizeof buf) && !strcmp(buf, "off"));
+    /* model_lod: game / highest, applies live via game_model_lod & MR_MODEL_LOD */
+    int mlr = row_of("model_lod");
+    assert(mlr >= 0 && row_count(mlr) == 2 && gfx_options()->model_lod_high == 0 && !strcmp(k_rows[mlr].val[g_cur[mlr]], "game") && !row_restart(mlr));
+    change(mlr, 1, 0); assert(gfx_options()->model_lod_high == 1 && game_model_lod == 2 && !strcmp(getenv("MR_MODEL_LOD"), "highest") && !row_restart(mlr) && gfx_ini_get("model_lod", buf, sizeof buf) && !strcmp(buf, "highest"));
+    set_value(mlr, 0); assert(gfx_options()->model_lod_high == 0 && game_model_lod == 1 && !strcmp(getenv("MR_MODEL_LOD"), "game") && gfx_ini_get("model_lod", buf, sizeof buf) && !strcmp(buf, "game"));
     /* graphics_preset: Low / Medium / High / Ultra + auto-detected Custom, never locks individual settings */
     {
         int gp = row_of("graphics_preset"), dbr = row_of("deband");
         assert(gp >= 0 && dbr >= 0 && row_count(gp) == GFX_PRESET_COUNT);
-        assert(!g_lock_why[gp] && !g_lock_why[rs] && !g_lock_why[shr] && !g_lock_why[hur] && !g_lock_why[vsr]);
+        assert(!g_lock_why[gp] && !g_lock_why[rs] && !g_lock_why[shr] && !g_lock_why[mlr] && !g_lock_why[hur] && !g_lock_why[vsr]);
         assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom"));
         /* Low: 0.5 / 1 / off / off / off / game */
         set_value(gp, 0);
         assert(g_cur[gp] == 0 && !strcmp(val_name(gp), "Low") && gfx_preset_match(gfx_options()) == 0);
         assert(fabsf(gfx_options()->scale - 0.5f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 1.0f) < 1e-4f);
-        assert(gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 1 && gfx_options()->model_lod_high == 0);
+        assert(gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 1 && gfx_options()->model_lod_high == 0 && game_model_lod == 1);
         assert(gfx_options()->aniso == 16 && gfx_options()->texture_lod_bias == -1.0f);
-        assert(!strcmp(k_rows[rs].val[g_cur[rs]], "0.5") && !strcmp(k_rows[shr].val[g_cur[shr]], "1") && !strcmp(k_rows[hur].val[g_cur[hur]], "off") && !strcmp(k_rows[aor].val[g_cur[aor]], "off") && !strcmp(k_rows[dbr].val[g_cur[dbr]], "off"));
+        assert(!strcmp(k_rows[rs].val[g_cur[rs]], "0.5") && !strcmp(k_rows[shr].val[g_cur[shr]], "1") && !strcmp(k_rows[hur].val[g_cur[hur]], "off") && !strcmp(k_rows[aor].val[g_cur[aor]], "off") && !strcmp(k_rows[dbr].val[g_cur[dbr]], "off") && !strcmp(k_rows[mlr].val[g_cur[mlr]], "game"));
         assert(row_restart(gp));                           /* resolution_scale changed from g_start (1.5 -> 0.5) */
         /* Tweaking an individual setting flips preset to Custom without locking anything, and reverting restores Low */
         set_value(dbr, 0);                                 /* deband -> on */
         assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom") && gfx_options()->no_deband == 0);
         set_value(dbr, 1);                                 /* deband -> off */
         assert(g_cur[gp] == 0 && !strcmp(val_name(gp), "Low") && gfx_options()->no_deband == 1);
+        set_value(mlr, 1);                                 /* model_lod -> highest */
+        assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom") && gfx_options()->model_lod_high == 1 && game_model_lod == 2);
+        set_value(mlr, 0);                                 /* model_lod -> game */
+        assert(g_cur[gp] == 0 && !strcmp(val_name(gp), "Low") && gfx_options()->model_lod_high == 0 && game_model_lod == 1);
         /* High and Ultra */
         set_value(gp, 2);
-        assert(g_cur[gp] == 2 && !strcmp(val_name(gp), "High") && fabsf(gfx_options()->scale - 1.5f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 2.0f) < 1e-4f && gfx_options()->hud_upscale == 2 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1);
+        assert(g_cur[gp] == 2 && !strcmp(val_name(gp), "High") && fabsf(gfx_options()->scale - 1.5f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 2.0f) < 1e-4f && gfx_options()->hud_upscale == 2 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1 && game_model_lod == 2 && !strcmp(k_rows[mlr].val[g_cur[mlr]], "highest"));
         set_value(gp, 3);
-        assert(g_cur[gp] == 3 && !strcmp(val_name(gp), "Ultra") && fabsf(gfx_options()->scale - 2.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 4.0f) < 1e-4f && gfx_options()->hud_upscale == 4 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1);
+        assert(g_cur[gp] == 3 && !strcmp(val_name(gp), "Ultra") && fabsf(gfx_options()->scale - 2.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 4.0f) < 1e-4f && gfx_options()->hud_upscale == 4 && gfx_options()->ambient_occlusion == 1 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 1 && game_model_lod == 2 && !strcmp(k_rows[mlr].val[g_cur[mlr]], "highest"));
         /* Medium restores defaults (720p, 1x shadows, HUD off, AO off, deband on, model_lod game), then restore 0.5 for rest of test */
         set_value(gp, 1);
-        assert(g_cur[gp] == 1 && !strcmp(val_name(gp), "Medium") && fabsf(gfx_options()->scale - 1.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 1.0f) < 1e-4f && gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 0);
+        assert(g_cur[gp] == 1 && !strcmp(val_name(gp), "Medium") && fabsf(gfx_options()->scale - 1.0f) < 1e-4f && fabsf(gfx_options()->shadow_scale - 1.0f) < 1e-4f && gfx_options()->hud_upscale == 0 && gfx_options()->ambient_occlusion == 0 && gfx_options()->no_deband == 0 && gfx_options()->model_lod_high == 0 && game_model_lod == 1 && !strcmp(k_rows[mlr].val[g_cur[mlr]], "game"));
         set_value(rs, 0);
         assert(g_cur[gp] == -1 && !strcmp(val_name(gp), "Custom"));
         /* Legacy profile = low in graphics.ini does not force or override individual settings */
