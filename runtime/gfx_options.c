@@ -254,6 +254,11 @@ static const char *const k_default_ini =
 ";   Converted textures, Remove sets this to off and gives the space back. A mod's textures are always decoded.\r\n"
 "bc7_textures = on\r\n"
 "\r\n"
+"; wiiu_textures = on | off      (Vulkan, requires a Wii U texture pack)\r\n"
+";   on: replaces the Switch version's ASTC 8x8 textures with the higher-bitrate BC1/BC3 originals imported from your\r\n"
+";   own Wii U dump via `mrbuild wiiu-textures` (build/cache/wiiu). Applies at the next start.\r\n"
+"wiiu_textures = on\r\n"
+"\r\n"
 /* [Recomps#1] finding 147 */
 "; hdr = auto | off | on      (Vulkan)\r\n"
 ";   auto: while HDR is on for the monitor the game is on (Windows' HDR switch; on Linux a Wayland desktop with HDR on),\r\n"
@@ -352,6 +357,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     int written = 0, unknown = 0, legacy_profile_low = 0;
     memset(o, 0, sizeof *o);
     o->bc7_textures = 1;                       /* #54: a graphics.ini from before the key */
+    o->wiiu_textures = 1;                      /* #134: a graphics.ini from before the key */
     o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (MR_TEXTURE_LOD_BIAS still changes the bias) */
     o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->ao_strength = 0.75f; o->ao_radius = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
     opt_path(o->path);
@@ -407,6 +413,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "hdr_gamma")) o->hdr_srgb = !_stricmp(val, "srgb");
         else if (!_stricmp(key, "hdr_peak")) { float v = (float)atof(val); o->hdr_peak = v >= 80.0f && v <= 10000.0f ? v : 0.0f; }      /* [moonriver] auto, or a value out of range */
         else if (!_stricmp(key, "bc7_textures")) o->bc7_textures = !_stricmp(val, "on");      /* #54 */
+        else if (!_stricmp(key, "wiiu_textures")) o->wiiu_textures = !_stricmp(val, "on");    /* #134 */
         else if (!_stricmp(key, "hud_area")) o->hud_centre = !_stricmp(val, "16:9");      /* [moonriver] */
         else if (!_stricmp(key, "hud_upscale")) o->hud_upscale = (!_stricmp(val, "4x") || !strcmp(val, "4")) ? 4 : (!_stricmp(val, "2x") || !strcmp(val, "2")) ? 2 : 0;      /* [moonriver] issue #78 */
         else if (!_stricmp(key, "aspect_ratio")) { float a, b; int n = sscanf(val, "%f:%f", &a, &b); o->aspect_ratio = !_stricmp(val, "auto") ? -1.0f : n == 2 && b > 0 ? a / b : n == 1 ? a : 0.0f; }      /* [moonriver] */

@@ -1,4 +1,4 @@
-/* #54: the pack of BC7 textures `mrbuild textures` makes from the game's ASTC textures. docs in tex_pack.c */
+/* #54, #134: texture pack (`mrbuild textures` BC7 pack, or `mrbuild wiiu-textures` Wii U BC1/BC3 pack). docs in tex_pack.c */
 #ifndef TEX_PACK_H
 #define TEX_PACK_H
 #include <stddef.h>
@@ -8,12 +8,12 @@
 typedef struct {
     uint64_t hash, data_size, offset;
     uint32_t stored, raw, format, width, height;
-    uint16_t levels, layers, shard, pad;
+    uint16_t levels, layers, shard, out_fmt;       /* out_fmt: 0 or 0x4D = BC7, 0x42 = BC1, 0x44 = BC3, 0x25 = RGBA8 */
     uint32_t pad2;
-} TexPackEntry;                                    /* the same 56 bytes in the index and at a shard's end (games/standin/mrbuild/texpack.rs) */
+} TexPackEntry;                                    /* 56 bytes in the index and at a shard's end */
 #pragma pack(pop)
 uint64_t tex_pack_hash(const uint8_t *p, size_t n);
 int tex_pack_open(const char *dir);                /* the number of textures, 0 = no usable pack */
 const TexPackEntry *tex_pack_find(uint64_t hash, size_t data_size, int format, int width, int height, int levels, int layers);
-int tex_pack_read(const TexPackEntry *e, uint8_t *out);      /* e->raw bytes of BC7 blocks, level after level of each layer; 1 = done */
+int tex_pack_read(const TexPackEntry *e, uint8_t *out);      /* e->raw bytes of linear blocks/texels, level after level of each layer; 1 = done */
 #endif

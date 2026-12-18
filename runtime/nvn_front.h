@@ -136,12 +136,16 @@ int nvn_front_tex_levels(const Tex *t);                                     /* l
 int nvn_front_tex_changed(Tex *t, uint32_t gen);
 int nvn_front_tex_cluster_hit(uint64_t addr, uint64_t size);
 /* Calls put() once per (level, layer) with tightly packed texels de-swizzled from the texture's memory; decode != 0 turns
- * every level into RGBA8 with tex_decode_rgba8 (rgba8 = 1 in the call); decode == 2 into BC3 blocks after that (tex_encode_bc3,
- * rgba8 = 0); decode == 3 into BC7 blocks from the pack (tex_pack.c), by tex_encode_bc7 where the pack lacks those bytes. Returns 0 when the memory is not readable. */
+ * every level into RGBA8 with tex_decode_rgba8 (rgba8 = 1 in the call); decode == 2 into BC3 blocks (tex_encode_bc3);
+ * decode == 3 into BC7 blocks (from the pack or live tex_encode_bc7); decode == 4 / 5 / 6 into BC1 / BC3 / RGBA8 from a
+ * Wii U texture pack (#134). Returns 0 when the memory is not readable. */
 typedef void nvn_front_put_fn(Tex *t, int level, int layer, int w, int h, int d, const void *data, size_t size, int rgba8, int64_t row_stride);
 int nvn_front_tex_read(Tex *t, int decode, nvn_front_put_fn *put);
-int nvn_front_tex_prep(Tex *t, size_t *bytes);                               /* #45: starts the decode of an ASTC texture; 1 = done (*bytes of BC3), 0 = not yet, -1 = not this way */
-int nvn_front_tex_bc7(Tex *t);                                               /* #54: 1 = this ASTC texture's image takes BC7 from the pack */
+int nvn_front_tex_prep(Tex *t, size_t *bytes, int pack_only);                /* #45/#134: starts the decode/pack read of an ASTC texture; 1 = done, 0 = not yet, -1 = not this way */
+void nvn_front_tex_set_live_bc7(int on);                                     /* #134: live ASTC fallback uses Mode-6 BC7 instead of BC3 */
+int nvn_front_tex_pack_on(void);                                             /* #54/#134: 1 = a Wii U or BC7 texture pack is loaded */
+int nvn_front_tex_bc7(Tex *t);                                               /* #54/#134: 4=BC1 pack, 5=BC3 pack, 6=RGBA8 pack, 3=BC7 (pack or live), 1=lossless RGBA8 miss, 0=BC3 */
+int nvn_front_tex_pack_override(Tex *t);                                     /* #134: for ASTC-capable GPUs: 4/5/6/3 on a pack hit, else 0 (keep native ASTC) */
 void nvn_front_tex_prep_drop(Tex *t);
 void nvn_front_tex_prep_report(void);
 /* Texture pool / sampler pool lookup of an NVN texture handle: returns bit 0 = live texture (*t, *v), bit 1 = sampler (*p). */

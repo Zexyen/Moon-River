@@ -1192,10 +1192,16 @@ static VkFormat tex_vkfmt(int nf, int *expand, int *decode) {
     if (nf >= 0x79 && nf <= 0x94) {
         if (astc) return (VkFormat)(VK_FORMAT_ASTC_4x4_UNORM_BLOCK + 2 * ((nf - 0x79) % 14) + (nf >= 0x87));
         *decode = 1;
-        /* [issue 22] decoded, then BC3 (tex_encode_bc3): RGBA8 is 16-25 times the 8x8 / 10x10 blocks, 6.7 GB in a fight;
-         * BC3 is a quarter of it. MR_VK_ASTC_BC=0: RGBA8 as before */
-        static int bc = -1;
-        if (bc < 0) bc = !(getenv("MR_VK_ASTC_BC") && !atoi(getenv("MR_VK_ASTC_BC")));
+        /* [issue 22, #134] decoded, then Mode-6 BC7 (tex_encode_bc7) when supported (same 16 B/block as BC3, eliminates
+         * RGB565 blockiness on skin/gradients), else BC3 (tex_encode_bc3). MR_VK_ASTC_BC=0: RGBA8; =3: force legacy BC3. */
+        static int bc = -1, bc7_ok = -1;
+        if (bc < 0) {
+            const char *e = getenv("MR_VK_ASTC_BC");
+            bc = e ? atoi(e) : 1;
+            bc7_ok = fmt_supported(VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT);
+            nvn_front_tex_set_live_bc7(bc != 0 && bc != 3 && bc7_ok);
+        }
+        if (bc != 0 && bc != 3 && bc7_ok) return nf >= 0x87 ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
         if (bc) return nf >= 0x87 ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
         return nf >= 0x87 ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
     }
@@ -1869,13 +1875,25 @@ static VTex *vt_get2(Tex *t, int sync) {
         vt->magic = 0x56544558; vt->t = t;
         vt->fmt = tex_vkfmt(b->format, &vt->expand, &vt->decode);
         if (!vt->fmt || !nvn_front_fmt(b->format, &f)) { static char msg[80]; snprintf(msg, sizeof msg, "texture format 0x%x", b->format); nvn_vk_missing(msg); vt->fmt = VK_FORMAT_R8G8B8A8_UNORM; nvn_front_fmt(0x25, &f); }
-        int bc3 = vt->decode && (vt->fmt == VK_FORMAT_BC3_UNORM_BLOCK || vt->fmt == VK_FORMAT_BC3_SRGB_BLOCK);
-        if (bc3) {
+        int is_astc = b->format >= 0x79 && b->format <= 0x94;
+        int srgb = b->format >= 0x87 && b->format <= 0x94;
+        int bc = vt->decode && (vt->fmt == VK_FORMAT_BC3_UNORM_BLOCK || vt->fmt == VK_FORMAT_BC3_SRGB_BLOCK || vt->fmt == VK_FORMAT_BC7_UNORM_BLOCK || vt->fmt == VK_FORMAT_BC7_SRGB_BLOCK);
+        if (bc) {
             int m = nvn_front_tex_bc7(t);
-            if (m == 3 && fmt_supported(VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) { vt->bc7 = 1; vt->fmt = vt->fmt == VK_FORMAT_BC3_SRGB_BLOCK ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK; }      /* #54: blocks of the same size */
-            else if (m == 1) { bc3 = 0; vt->fmt = vt->fmt == VK_FORMAT_BC3_SRGB_BLOCK ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; }      /* #215: pack-miss (mod) ASTC textures stay lossless RGBA8 */
+            if (m == 4) { vt->bc7 = 4; vt->fmt = srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK; }
+            else if (m == 5) { vt->bc7 = 5; vt->fmt = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK; }
+            else if (m == 6) { bc = 0; vt->bc7 = 6; vt->fmt = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; }
+            else if (m == 3 && fmt_supported(VK_FORMAT_BC7_UNORM_BLOCK, VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT)) { vt->bc7 = 3; vt->fmt = srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK; }      /* #54/#134: BC7 */
+            else if (m == 1) { bc = 0; vt->fmt = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; }      /* #215: pack-miss (mod) ASTC textures stay lossless RGBA8 */
+            else { vt->fmt = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK; }
+        } else if (is_astc && !vt->decode && nvn_front_tex_pack_on()) {
+            /* #134: ASTC-capable GPU with a Wii U texture pack: use the higher-bitrate Wii U BC1/BC3/RGBA8 blocks when present. */
+            int m = nvn_front_tex_pack_override(t);
+            if (m == 4) { vt->decode = 1; bc = 1; vt->bc7 = 4; vt->fmt = srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK; }
+            else if (m == 5) { vt->decode = 1; bc = 1; vt->bc7 = 5; vt->fmt = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK; }
+            else if (m == 6) { vt->decode = 1; vt->bc7 = 6; vt->fmt = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM; }
         }
-        vt->bpb = bc3 ? 16 : vt->decode ? 4 : vt->expand ? f.bpb / 3 * 4 : f.bpb; vt->bw = bc3 ? 4 : vt->decode ? 1 : f.bw; vt->bh = bc3 ? 4 : vt->decode ? 1 : f.bh;
+        vt->bpb = vt->bc7 == 4 ? 8 : bc ? 16 : vt->decode ? 4 : vt->expand ? f.bpb / 3 * 4 : f.bpb; vt->bw = bc ? 4 : vt->decode ? 1 : f.bw; vt->bh = bc ? 4 : vt->decode ? 1 : f.bh;
         vt->aspect = fmt_aspect(vt->fmt);
         vt->w = b->width > 0 ? b->width : 1; vt->h = b->height > 0 ? b->height : 1; vt->d = b->depth > 0 ? b->depth : 1;
         vt->levels = nvn_front_tex_levels(t); vt->layers = nvn_front_tex_layers(t); vt->samples = b->samples > 1 ? b->samples : 1; vt->is3d = b->target == 2;
@@ -1958,7 +1976,7 @@ static VTex *vt_get2(Tex *t, int sync) {
         g_put_vt = vt;
         cmd_begin();
         LARGE_INTEGER fru0, fru1, fruf; QueryPerformanceCounter(&fru0);
-        if (!nvn_front_tex_read(t, vt->bc7 ? 3 : vt->decode && vt->bw == 4 ? 2 : vt->decode, vt_put)) { static int n; if (n++ < 20) printf("nvn_vk: texture %dx%d format 0x%x: its memory is not readable; not uploaded\n", t->b.width, t->b.height, t->b.format); }
+        if (!nvn_front_tex_read(t, vt->bc7 ? vt->bc7 : vt->decode && vt->bw == 4 ? 2 : vt->decode, vt_put)) { static int n; if (n++ < 20) printf("nvn_vk: texture %dx%d format 0x%x: its memory is not readable; not uploaded\n", t->b.width, t->b.height, t->b.format); }
         R.uploads++;
         if (framelog_on()) printf("FRU f%lld upload %p fmt 0x%x %dx%d levels %d decode %d mem %p draw %lld %.2f ms\n", nvn_front_frame_next(), (void *)t, t->b.format, t->b.width, t->b.height, t->b.levels, vt->decode, (void *)t->mem, (long long)R.frame_draws,
                                   (QueryPerformanceCounter(&fru1), QueryPerformanceFrequency(&fruf), (double)(fru1.QuadPart - fru0.QuadPart) * 1000.0 / (double)fruf.QuadPart));      /* TEST ONLY: MR_VK_FRAMELOG */
@@ -2067,8 +2085,9 @@ static void tex_ahead(LONG64 frame) {
         VTex probe;
         VkFormat vf = tex_vkfmt(t->b.format, &probe.expand, &probe.decode);
         size_t prep = 0;
-        if (probe.decode && (vf == VK_FORMAT_BC3_UNORM_BLOCK || vf == VK_FORMAT_BC3_SRGB_BLOCK)) {      /* #45: decoded on threads of its own; made here when that is done */
-            int r = nvn_front_tex_prep(t, &prep);
+        int pack_only = !probe.decode && t->b.format >= 0x79 && t->b.format <= 0x94 && nvn_front_tex_pack_on();
+        if ((probe.decode && (vf == VK_FORMAT_BC3_UNORM_BLOCK || vf == VK_FORMAT_BC3_SRGB_BLOCK || vf == VK_FORMAT_BC7_UNORM_BLOCK || vf == VK_FORMAT_BC7_SRGB_BLOCK)) || pack_only) {      /* #45/#134: decoded or read from pack on worker threads */
+            int r = nvn_front_tex_prep(t, &prep, pack_only);
             if (!r) { pending++; continue; }
         }
         if (taken && tk() - t0 > budget) { pending++; continue; }
@@ -2129,6 +2148,13 @@ static VkImageView vt_view(VTex *vt, const EView *e, int dim, int attach) {
     n->e = *e; n->vtype = dim; n->attach = attach;
     ci.image = vt->img; ci.format = vt->fmt;
     if (vt->t && e->format != vt->t->b.format && vt->aspect == VK_IMAGE_ASPECT_COLOR_BIT && !vt->decode && !vt->expand) { VkFormat f = tex_vkfmt(e->format, &ex, &dec); if (f && !ex && !dec && fmt_aspect(f) == VK_IMAGE_ASPECT_COLOR_BIT) ci.format = f; }
+    else if (vt->t && e->format != vt->t->b.format && vt->decode && e->format >= 0x79 && e->format <= 0x94) {
+        int srgb = e->format >= 0x87;
+        if (vt->bc7 == 4) ci.format = srgb ? VK_FORMAT_BC1_RGBA_SRGB_BLOCK : VK_FORMAT_BC1_RGBA_UNORM_BLOCK;
+        else if (vt->bc7 == 5 || (vt->bw == 4 && !vt->bc7)) ci.format = srgb ? VK_FORMAT_BC3_SRGB_BLOCK : VK_FORMAT_BC3_UNORM_BLOCK;
+        else if (vt->bc7 == 3) ci.format = srgb ? VK_FORMAT_BC7_SRGB_BLOCK : VK_FORMAT_BC7_UNORM_BLOCK;
+        else ci.format = srgb ? VK_FORMAT_R8G8B8A8_SRGB : VK_FORMAT_R8G8B8A8_UNORM;
+    }
     if (attach >= 2) ci.format = (VkFormat)(attach - 2);      /* [moonriver] a storage view in the shader's typed format (resolve_image) */
     if (attach == 1) {
         ci.viewType = VK_IMAGE_VIEW_TYPE_2D; ci.subresourceRange.aspectMask = vt->aspect;

@@ -1458,37 +1458,59 @@ void tex_encode_bc3(const uint8_t *rgba, int w, int h, uint8_t *dst) {
         }
 }
 
-/* #54: BC7 mode 6 (one line of 7-bit RGBA endpoints with a shared low bit each, 4-bit indices), for a texture stored as BC7
- * from the pack whose memory the game then changes: the image's format stays, so its new texels have to be BC7 too. The
- * same fit as bc3_block_enc, with alpha on the line; good enough for that rare case. */
-static void put_bits(uint8_t *o, int *pos, unsigned v, int n) { for (int i = 0; i < n; i++, (*pos)++) if (v >> i & 1) o[*pos >> 3] |= (uint8_t)(1 << (*pos & 7)); }
+/* #54, #134: BC7 mode 6 (one line of 7-bit RGBA endpoints with a shared low bit each, 4-bit indices). Used for live
+ * ASTC -> BC7 fallback on GPUs without ASTC (eliminates BC3's RGB565 blockiness on skin/gradients at the same 16 B/block)
+ * and for pack textures rewritten by the game. */
 static void bc7_block_enc(const uint8_t px[16][4], uint8_t *out) {
-    static const uint8_t wt[16] = {0, 4, 9, 13, 17, 21, 26, 30, 34, 38, 43, 47, 51, 55, 60, 64};
+    /* Nearest BC7 4-bit weight index for t in 0..64 (weights: 0,4,9,13,17,21,26,30,34,38,43,47,51,55,60,64). */
+    static const uint8_t k_wt_inv[65] = {
+        0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 6, 6, 6, 6, 6, 7, 7, 7, 7,
+        8, 8, 8, 8, 9, 9, 9, 9, 10, 10, 10, 10, 10, 11, 11, 11, 11, 12, 12, 12, 12, 13, 13, 13, 13, 14, 14, 14, 14, 14, 15, 15
+    };
     int mn[4] = {255, 255, 255, 255}, mx[4] = {0, 0, 0, 0}, mean[4] = {0, 0, 0, 0}, cov[4] = {0, 0, 0, 0};
-    for (int i = 0; i < 16; i++) for (int c = 0; c < 4; c++) { if (px[i][c] < mn[c]) mn[c] = px[i][c]; if (px[i][c] > mx[c]) mx[c] = px[i][c]; mean[c] += px[i][c]; }
-    for (int i = 0; i < 16; i++) { int g = px[i][1] * 16 - mean[1]; for (int c = 0; c < 4; c++) cov[c] += (px[i][c] * 16 - mean[c]) * g; }
+    for (int i = 0; i < 16; i++)
+        for (int c = 0; c < 4; c++) {
+            int v = px[i][c];
+            if (v < mn[c]) mn[c] = v;
+            if (v > mx[c]) mx[c] = v;
+            mean[c] += v;
+        }
+    int piv = 0, best_span = mx[0] - mn[0];
+    for (int c = 1; c < 4; c++) { int s = mx[c] - mn[c]; if (s > best_span) { best_span = s; piv = c; } }
+    for (int i = 0; i < 16; i++) {
+        int pv = px[i][piv] * 16 - mean[piv];
+        for (int c = 0; c < 4; c++) cov[c] += (px[i][c] * 16 - mean[c]) * pv;
+    }
     int e[2][4], q[2][4], p[2], dd = 0, d[4], idx[16], flip;
     for (int c = 0; c < 4; c++) { int s = cov[c] < 0; e[s][c] = mn[c]; e[!s][c] = mx[c]; }
     for (int k = 0; k < 2; k++) {
-        int low = 0;
-        for (int c = 0; c < 4; c++) low += e[k][c] & 1;
+        int low = (e[k][0] & 1) + (e[k][1] & 1) + (e[k][2] & 1) + (e[k][3] & 1);
         p[k] = low >= 2;
         for (int c = 0; c < 4; c++) { int v = (e[k][c] - p[k] + 1) >> 1; q[k][c] = v < 0 ? 0 : v > 127 ? 127 : v; }
     }
     for (int c = 0; c < 4; c++) { d[c] = (q[1][c] * 2 + p[1]) - (q[0][c] * 2 + p[0]); dd += d[c] * d[c]; }
-    for (int i = 0; i < 16; i++) {
-        int t = 0, b = 0;
-        for (int c = 0; c < 4; c++) t += (px[i][c] - (q[0][c] * 2 + p[0])) * d[c];
-        if (dd) { t = t * 64 / dd; for (int w = 0, bd = 1 << 30; w < 16; w++) { int a = abs(t - wt[w]); if (a < bd) { bd = a; b = w; } } }
-        idx[i] = b;
-    }
+    if (dd) {
+        int q0[4] = {q[0][0] * 2 + p[0], q[0][1] * 2 + p[0], q[0][2] * 2 + p[0], q[0][3] * 2 + p[0]};
+        for (int i = 0; i < 16; i++) {
+            int t = (px[i][0] - q0[0]) * d[0] + (px[i][1] - q0[1]) * d[1] + (px[i][2] - q0[2]) * d[2] + (px[i][3] - q0[3]) * d[3];
+            t = (t * 64 + (dd >> 1)) / dd;
+            idx[i] = k_wt_inv[t < 0 ? 0 : t > 64 ? 64 : t];
+        }
+    } else memset(idx, 0, sizeof idx);
     flip = idx[0] >= 8;                            /* the first index has no top bit: it must be below 8 */
-    memset(out, 0, 16);
-    int pos = 0;
-    put_bits(out, &pos, 1u << 6, 7);
-    for (int c = 0; c < 4; c++) { put_bits(out, &pos, (unsigned)q[flip][c], 7); put_bits(out, &pos, (unsigned)q[!flip][c], 7); }
-    put_bits(out, &pos, (unsigned)p[flip], 1); put_bits(out, &pos, (unsigned)p[!flip], 1);
-    for (int i = 0; i < 16; i++) put_bits(out, &pos, (unsigned)(flip ? 15 - idx[i] : idx[i]), i ? 4 : 3);
+    /* Pack 128-bit mode-6 block directly into two 64-bit words:
+     * bits 0..6: mode (1<<6), 7..62: 8x7-bit endpoints (R0,R1,G0,G1,B0,B1,A0,A1), 63..64: p0,p1, 65..127: 3-bit idx[0] + 15x4-bit idx[1..15] */
+    uint64_t lo = 1ULL << 6;
+    lo |= (uint64_t)q[flip][0] << 7;  lo |= (uint64_t)q[!flip][0] << 14;
+    lo |= (uint64_t)q[flip][1] << 21; lo |= (uint64_t)q[!flip][1] << 28;
+    lo |= (uint64_t)q[flip][2] << 35; lo |= (uint64_t)q[!flip][2] << 42;
+    lo |= (uint64_t)q[flip][3] << 49; lo |= (uint64_t)q[!flip][3] << 56;
+    lo |= (uint64_t)p[flip] << 63;
+    uint64_t hi = (uint64_t)p[!flip];
+    hi |= (uint64_t)(flip ? 15 - idx[0] : idx[0]) << 1;
+    for (int i = 1; i < 16; i++) hi |= (uint64_t)(flip ? 15 - idx[i] : idx[i]) << (4 * i);
+    memcpy(out, &lo, 8);
+    memcpy(out + 8, &hi, 8);
 }
 void tex_encode_bc7(const uint8_t *rgba, int w, int h, uint8_t *dst) {
     uint8_t px[16][4];
