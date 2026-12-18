@@ -56,7 +56,7 @@ int main(void) {
     const TexPackEntry *a = tex_pack_find(42, 512, 0x87, 8, 8, 1, 1), *b = tex_pack_find(42, 512, 0x87, 16, 16, 1, 1);
     CHECK(a && a->width == 8); CHECK(b && b->width == 16);
     CHECK(!tex_pack_find(41, 512, 0x87, 8, 8, 1, 1)); CHECK(!tex_pack_find(43, 512, 0x87, 8, 8, 1, 1));
-    CHECK(!tex_pack_find(42, 1024, 0x87, 8, 8, 1, 1)); CHECK(!tex_pack_find(42, 512, 0x79, 8, 8, 1, 1)); CHECK(!tex_pack_find(42, 512, 0x87, 8, 8, 2, 1));
+    CHECK(!tex_pack_find(42, 1024, 0x87, 8, 8, 1, 1)); CHECK(tex_pack_find(42, 512, 0x79, 8, 8, 1, 1) == a); CHECK(!tex_pack_find(42, 512, 0x80, 8, 8, 1, 1)); CHECK(!tex_pack_find(42, 512, 0x87, 8, 8, 2, 1));
     memset(out, 0, sizeof out);
     CHECK(tex_pack_read(a, out) && !memcmp(out, raw, sizeof raw - 1));
     CHECK(tex_pack_read(b, out) && !memcmp(out, "0123456789abcdef", 16));
