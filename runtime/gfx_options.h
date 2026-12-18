@@ -26,7 +26,7 @@ typedef struct {
     int hdr_srgb;           /* [Recomps#1] hdr_gamma = 2.2 (0: the game's values read as an SDR monitor shows them) | srgb (1: as Windows shows SDR apps) */
     float texture_lod_bias; /* [moonriver] the mip bias, -1 (0 = the game's own; no key since 2026-11-10); added to every sampler that uses
                              * mip maps (nvn_vk_draw.c sampler_get); env MR_TEXTURE_LOD_BIAS wins */
-    int model_lod_high;     /* [moonriver] model_lod = game (0) | highest (1); game_shim_eh.c h_model_lod through MR_MODEL_LOD */
+    int model_lod_high;     /* [moonriver] model_lod = game (0) | highest (1); game_shim_eh.c recomps_model_lod through MR_MODEL_LOD / game_model_lod */
     int no_film_grain;      /* [moonriver] film_grain = on (the game's own) | off; nvn_vk_m4.c stage_fx */
     int no_deband;          /* [moonriver] issue #74: deband = on (default) | off; nvn_vk_draw.c deband_want (env MR_DEBAND wins) */
     int ambient_occlusion;  /* [moonriver] issue #90: ambient_occlusion = off (0, default) | on (1); nvn_vk_ao.c ao_want (env MR_AO wins) */

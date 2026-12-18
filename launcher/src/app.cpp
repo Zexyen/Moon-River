@@ -134,6 +134,8 @@ const std::vector<SettingDef>& setting_defs()
 			1, "1.0"},
 		{"shadow_scale", "Shadow resolution", "Shadow map multiplier. Higher values use more GPU and VRAM.",
 			{{"1", "1x (Native)"}, {"2", "2x (High)"}, {"4", "4x (Ultra)"}}, 1, "1"},
+		{"model_lod", "Model detail", "Highest keeps the finest detail at any distance; weaker GPUs may lose frame rate.",
+			{{"game", "Game"}, {"highest", "Highest"}}, 1, "game"},
 		{"deband", "Debanding", "Smooths the color bands of dark skies, fog and glows.", {{"on", "On"}, {"off", "Off"}}, 1},
 		{"ambient_occlusion", "Ambient occlusion", "Soft shadows where surfaces meet. Costs some GPU time.", {{"off", "Off"}, {"on", "On"}}, 1},
 		{"ambient_occlusion_strength", "AO strength", "How dark the ambient occlusion gets; lower is subtler.", {{"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}}, 1, "75"},

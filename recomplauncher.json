@@ -240,6 +240,15 @@
       "defaults": { "shadow_scale": "1" }
     },
     {
+      "id": "model_lod", "label": "Model detail", "group": "Graphics",
+      "help": "Highest keeps the finest detail at any distance; weaker GPUs may lose frame rate.",
+      "choices": [
+        { "label": "Game", "set": { "model_lod": "game" } },
+        { "label": "Highest", "set": { "model_lod": "highest" } }
+      ],
+      "defaults": { "model_lod": "game" }
+    },
+    {
       "id": "aspect", "label": "Picture fit", "group": "Graphics",
       "help": "Keep aspect with bars, stretch to fill, or native monitor shape (21:9 / 32:9 Hor+, 16:10 / 4:3 Vert+).",
       "choices": [

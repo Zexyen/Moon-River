@@ -1192,3 +1192,40 @@ uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle) {
     uint32_t h = rd32(player + 12072ULL + (uint64_t)set * 8ULL);
     return h ? h : set2_handle;
 }
+
+/* ============================================================================
+ * Model detail / LOD (model_lod = game | highest; MR_MODEL_LOD; PC Settings)
+ * ============================================================================
+ * f_7100962708 computes each cModel's LOD level into model + 0x2ad (685):
+ * -1 (0xff) = culled past LostDistRate, 0 = finest, 1..max_lod = coarser
+ * (max_lod at +0x283 = 643, auto-LOD flag bit 31 at +0x284 = 644).
+ * Hooked in f_7100953bc4 right after f_7100962708 and parent-LOD inheritance
+ * (L_7100953cec), before the hidden test (L_7100953cf0), shadow LOD
+ * (f_71009644c8) and mesh submission:
+ *   - every coarser level (lod > 0) stays at 0 (finest detail, keeping ShadowLOD);
+ *   - multi-level models (max_lod > 0) culled by LostDistRate (lod == -1 with
+ *     auto-LOD bit 31 set) stay at 0 so far detailed models stay drawn, while
+ *     single-level props keep their distance cut. */
+__declspec(dllexport) volatile int game_model_lod;         /* 0 = unread, 1 = game, 2 = highest (pcmenu.c toggles live) */
+static int model_lod_highest(void) {
+    if (!game_model_lod) {
+        const char *e = getenv("MR_MODEL_LOD");
+        int hi = 0;
+        if (e) {
+            const char *t = "highest";
+            size_t i = 0;
+            while (t[i] && (e[i] | 32) == t[i]) i++;
+            hi = !t[i] && !e[i];
+        }
+        game_model_lod = hi ? 2 : 1;
+    }
+    return game_model_lod == 2;
+}
+void recomps_model_lod(uint64_t model) {
+    if (!model || !model_lod_highest()) return;
+    int8_t lod = (int8_t)rd8(model + 685ULL);
+    int8_t max_lod = (int8_t)rd8(model + 643ULL);
+    uint32_t flags = rd32(model + 644ULL);
+    if (lod > 0 || (lod == -1 && max_lod > 0 && (flags & 0x80000000u)))
+        wr8(model + 685ULL, 0U);
+}
