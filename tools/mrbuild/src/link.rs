@@ -66,6 +66,7 @@ const HOST_SOURCES: &[&str] = &[
     "sdklift_rt.c",
     "nnsdk2.c",
     "nnnet.c",
+    "mp_net.c",
     "nnfsdir.c",
     "nnunwind.c",
     "nvn_sdk.c",

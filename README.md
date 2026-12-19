@@ -44,6 +44,9 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
 - **Native Ultrawide (`21:9` / `32:9`)** (`aspect = wide` in `config/graphics.ini`, the launcher, or PC Settings):
   Hor+ 3D rendering, widened post-effect / DoF buffers, centered 16:9 HUD & menus, and 16:9 letterboxed movies.
 - **HDR output** (`hdr = auto | on | off`, HDR10 / scRGB, configurable paper white and peak brightness).
+- **Online & LAN Tag Climax multiplayer** ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)): bridges *Bayonetta 2*'s
+  Local Play (`nn::ldn` + PIA UDP) over Steam Lobbies & Valve Steam Datagram Relay (no port forwarding, dynamic
+  Steamworks loading) or LAN / localhost UDP, with Steam invites, `MR-...` lobby codes, and an **F1 → Multiplayer** menu.
 - **In-game PC Settings panel** (`F1` or `Start + Select` on controller): live display, resolution, VSync, HDR, picture
   fit, controller prompt and confirm settings, the stick dead zone, and Quit to desktop.
 - **Controller & keyboard/mouse input** via SDL3, with automatic button prompt mods (`mods/`) and printed-letter face

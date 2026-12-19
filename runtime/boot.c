@@ -13,6 +13,7 @@
 #include "runtime.h"
 #include "hostrt.h"
 #include "gfx_options.h"           /* [Recomps#1] graphics.ini read before the game starts (frame_rate) */
+#include "mp_net.h"
 
 #include "image_layout.h"          /* [Recomps#1] entry points of our main, by exported name */
 #define NNINIT_STARTUP (GUEST_BASE + NNINIT_STARTUP_OFF)
@@ -302,6 +303,8 @@ static int mr_main(int argc, char **argv) {
      * ..\cache\vk_containers, filled by tools_vk/bnsh_extract.py) into ..\cache\vk; no game, no window, no GPU (nvn_vk_m4.c) */
     if (argc > 1 && !strcmp(argv[1], "--prepare-shaders")) { int nvn_vk_prepare_shaders(const char *); return nvn_vk_prepare_shaders(argc > 2 ? argv[2] : NULL); }
     gfx_options();      /* [Recomps#1] read graphics.ini before the game starts: frame_rate sets the lifted code's switches (gfx_options.c) */
+    mp_boot_args(argc, argv);
+    mp_boot_init();     /* defer Steamworks (AppID 480) until Tag Climax or F1 > Multiplayer so Steam Input does not hijack controllers in Story Mode */
     /* data symbols the game imports from the SDK module get their real values (see gen_sdkdata.py) */
     for (int i = 0; i < sdk_data_count; i++) {
         void *copy = _aligned_malloc(sdk_data[i].size, 16);
@@ -421,8 +424,10 @@ static int mr_main(int argc, char **argv) {
                 }
             }
         }
+        mp_shutdown();
         report_and_exit(0);
     }
+    mp_shutdown();
     return 0;
 #undef WaitForSingleObject
 }

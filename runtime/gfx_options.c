@@ -285,7 +285,32 @@ static const char *const k_default_ini =
 "; hdr_gamma = 2.2 | srgb\r\n"
 ";   How the game's colours are read with HDR on. 2.2: as an SDR monitor shows them (deep blacks). srgb: as Windows\r\n"
 ";   shows SDR programs in HDR (lighter dark parts).\r\n"
-"hdr_gamma = 2.2\r\n";
+"hdr_gamma = 2.2\r\n"
+"\r\n"
+"; multiplayer = off | steam | lan      (at once)\r\n"
+";   Online and LAN Tag Climax multiplayer (through Tag Climax > Local Play).\r\n"
+";   steam: bridges Local Play over Steam Lobbies and Steam Networking Messages (Valve SDR relay, no port\r\n"
+";   forwarding). Auto-discovers libsteam_api.so / steam_api64.dll from local Steam libraries or beside the\r\n"
+";   executable; falls back to offline solo LDN when Steam is unavailable.\r\n"
+";   lan: UDP broadcast discovery on your local network (also discovers multiple instances on the same PC).\r\n"
+";   off: offline solo LDN only.\r\n"
+"multiplayer = steam\r\n"
+"\r\n"
+"; steam_lobby_privacy = friends | public | private      (at once)\r\n"
+";   Who can see and join your hosted Steam room. Private rooms are joinable via Steam invite or MR-... lobby code.\r\n"
+"steam_lobby_privacy = friends\r\n"
+"\r\n"
+"; steam_appid = 480      (at the next start)\r\n"
+";   Steam AppID used for Steamworks lobbies and networking (default 480 = Spacewar). MR_STEAM_APPID overrides.\r\n"
+"steam_appid = 480\r\n"
+"\r\n"
+"; lan_port = 39886\r\n"
+";   Base UDP port for LAN discovery and packet transport when multiplayer = lan. MR_LAN_PORT overrides.\r\n"
+"lan_port = 39886\r\n"
+"\r\n"
+"; lan_host =\r\n"
+";   Optional direct peer IP[:port] for LAN mode (useful over Tailscale / ZeroTier / WireGuard). MR_LAN_HOST overrides.\r\n"
+"lan_host =\r\n";
 
 
 static const GfxPreset k_presets[GFX_PRESET_COUNT] = {
@@ -360,6 +385,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     o->wiiu_textures = 1;                      /* #134: a graphics.ini from before the key */
     o->aniso = 16; o->texture_lod_bias = -1.0f;      /* [moonriver] fixed at the sharpest since 2026-11-10: no keys, no menu rows (MR_TEXTURE_LOD_BIAS still changes the bias) */
     o->width = 1280; o->height = 720; o->scale = 1.0f; o->shadow_scale = 1.0f; o->volume = 1.0f; o->ao_strength = 0.75f; o->ao_radius = 1.0f; o->present = 5;      /* vsync = auto when the key is missing (track V session 14) */
+    o->multiplayer = 1; o->steam_lobby_privacy = 0; o->steam_appid = 480; o->lan_port = 39886;
     opt_path(o->path);
     if (!arg && !getenv("MR_GRAPHICS_CONFIG") && !getenv("MR_CONFIG")) gfx_ini_refresh(o->path);      /* [moonriver] a test's file stays as it is */
     FILE *f = fopen(o->path, "rb");
@@ -419,6 +445,11 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "aspect_ratio")) { float a, b; int n = sscanf(val, "%f:%f", &a, &b); o->aspect_ratio = !_stricmp(val, "auto") ? -1.0f : n == 2 && b > 0 ? a / b : n == 1 ? a : 0.0f; }      /* [moonriver] */
         else if (!_stricmp(key, "audio_output")) o->surround = !_stricmp(val, "surround");      /* [moonriver] issue 36 */
         else if (!_stricmp(key, "volume")) { float v = (float)atof(val) / 100.0f; o->volume = v < 0.0f ? 0.0f : v > 2.0f ? 2.0f : v; }
+        else if (!_stricmp(key, "multiplayer")) o->multiplayer = !_stricmp(val, "off") ? 0 : !_stricmp(val, "lan") ? 2 : 1;
+        else if (!_stricmp(key, "steam_lobby_privacy")) o->steam_lobby_privacy = !_stricmp(val, "public") ? 1 : !_stricmp(val, "private") ? 2 : 0;
+        else if (!_stricmp(key, "steam_appid")) { int v = atoi(val); if (v > 0) o->steam_appid = v; }
+        else if (!_stricmp(key, "lan_port")) { int v = atoi(val); if (v > 0 && v <= 65535) o->lan_port = v; }
+        else if (!_stricmp(key, "lan_host")) snprintf(o->lan_host, sizeof o->lan_host, "%s", val);
         else unknown++;
     }
     if (f) fclose(f);
@@ -730,6 +761,8 @@ static int gfx_options_set_many(const char *const *keys, const char *const *vals
     g_opt.sharpness = t.sharpness; g_opt.frame_gen = t.frame_gen; g_opt.frame_gen_on = t.frame_gen_on;
     g_opt.frame_gen_kind = t.frame_gen_kind; g_opt.frame_gen_no_hud = t.frame_gen_no_hud;
     g_opt.hdr = t.hdr; g_opt.hdr_scrgb = t.hdr_scrgb; g_opt.hdr_paper_white = t.hdr_paper_white; g_opt.hdr_peak = t.hdr_peak; g_opt.hdr_srgb = t.hdr_srgb;      /* [moonriver] nvn_vk_draw.c reads them at every present (a new hdr_format: a new swapchain there) */
+    g_opt.multiplayer = t.multiplayer; g_opt.steam_lobby_privacy = t.steam_lobby_privacy; g_opt.steam_appid = t.steam_appid; g_opt.lan_port = t.lan_port;
+    memcpy(g_opt.lan_host, t.lan_host, sizeof g_opt.lan_host);
     printf("graphics options: %s written to %s\n", log_what, path);
     fflush(stdout);
     return 1;

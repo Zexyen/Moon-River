@@ -21,6 +21,8 @@
 #include "hostrt.h"
 #include "gfx_options.h"
 #include "image_layout.h"          /* GUEST_RO_END: the start of main's data segment */
+#include "plat_hash.h"
+#include "nn_crypto_aes.h"
 
 #pragma comment(lib, "advapi32.lib")
 
@@ -455,6 +457,47 @@ static void crypto_Md5_GetHash(Ctx *c) {                  /* (this, void *out, s
     memcpy((void *)(uintptr_t)A1, digest, A2 < sizeof digest ? (size_t)A2 : sizeof digest);
 }
 static void crypto_Md5_dtor(Ctx *c) { md5_drop(A0); }
+static void crypto_Sha1_Initialize(Ctx *c) {              /* (this) -> void; PlatHash is 96 B, fits inside 108 B Sha1Impl */
+    PlatHash h;
+    ph_init(&h, 1);
+    memcpy((void *)(uintptr_t)A0, &h, sizeof h);
+}
+static void crypto_Sha1_Update(Ctx *c) {                  /* (this, const void *data, size_t size) */
+    PlatHash h;
+    memcpy(&h, (const void *)(uintptr_t)A0, sizeof h);
+    if (A1 && A2) ph_update(&h, (const uint8_t *)(uintptr_t)A1, (size_t)A2);
+    memcpy((void *)(uintptr_t)A0, &h, sizeof h);
+}
+static void crypto_Sha1_GetHash(Ctx *c) {                 /* (this, void *out, size_t outSize) */
+    PlatHash h;
+    uint8_t digest[20];
+    memcpy(&h, (const void *)(uintptr_t)A0, sizeof h);
+    ph_final(&h, digest);
+    memcpy((void *)(uintptr_t)A1, digest, A2 < sizeof digest ? (size_t)A2 : sizeof digest);
+}
+static void crypto_Aes128_Initialize(Ctx *c) {            /* (this, const void *key, size_t keySize, bool isEncryption) */
+    if (!A0 || !A1 || A2 < 16) return;
+    uint8_t key[16], rk[176];
+    memcpy(key, (const void *)(uintptr_t)A1, 16);
+    aes128_expand_key(key, rk);
+    memcpy((void *)(uintptr_t)A0, rk, sizeof rk);
+}
+static void crypto_Aes128_EncryptBlock(Ctx *c) {          /* (this, void *dst, size_t dstSize, const void *src, size_t srcSize) */
+    if (!A0 || !A1 || !A3 || A2 < 16 || A4 < 16) return;
+    uint8_t rk[176], in[16], out[16];
+    memcpy(rk, (const void *)(uintptr_t)A0, sizeof rk);
+    memcpy(in, (const void *)(uintptr_t)A3, 16);
+    aes128_encrypt_block(rk, in, out);
+    memcpy((void *)(uintptr_t)A1, out, 16);
+}
+static void crypto_Aes128_DecryptBlock(Ctx *c) {          /* (this, void *dst, size_t dstSize, const void *src, size_t srcSize) */
+    if (!A0 || !A1 || !A3 || A2 < 16 || A4 < 16) return;
+    uint8_t rk[176], in[16], out[16];
+    memcpy(rk, (const void *)(uintptr_t)A0, sizeof rk);
+    memcpy(in, (const void *)(uintptr_t)A3, 16);
+    aes128_decrypt_block(rk, in, out);
+    memcpy((void *)(uintptr_t)A1, out, 16);
+}
 
 /* ---------------------------------------------------------------- nn::friends: no friends, no network */
 /* An asynchronous request that has already finished (with a failure): its event is signalled. */
@@ -517,6 +560,11 @@ static const ImportDef fill_imports[] = {
     {"_ZN2nn6crypto16GenerateSha1HashEPvmPKvm", crypto_Sha1},
     {"_ZN2nn6crypto6detail7Md5Impl10InitializeEv", crypto_Md5_Initialize}, {"_ZN2nn6crypto6detail7Md5Impl6UpdateEPKvm", crypto_Md5_Update},
     {"_ZN2nn6crypto6detail7Md5Impl7GetHashEPvm", crypto_Md5_GetHash}, {"_ZN2nn6crypto6detail7Md5ImplD1Ev", crypto_Md5_dtor},
+    {"_ZN2nn6crypto6detail8Sha1Impl10InitializeEv", crypto_Sha1_Initialize}, {"_ZN2nn6crypto6detail8Sha1Impl6UpdateEPKvm", crypto_Sha1_Update},
+    {"_ZN2nn6crypto6detail8Sha1Impl7GetHashEPvm", crypto_Sha1_GetHash},
+    {"_ZN2nn6crypto6detail7AesImplILm16EE10InitializeEPKvmb", crypto_Aes128_Initialize},
+    {"_ZNK2nn6crypto6detail7AesImplILm16EE12EncryptBlockEPvmPKvm", crypto_Aes128_EncryptBlock},
+    {"_ZNK2nn6crypto6detail7AesImplILm16EE12DecryptBlockEPvmPKvm", crypto_Aes128_DecryptBlock},
     /* nn::friends */
     {"_ZNK2nn7friends6Friend7IsValidEv", ret0},
     {"_ZN2nn7friends14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_", unavailable},
