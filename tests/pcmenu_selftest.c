@@ -21,6 +21,22 @@ int display_window_apply(void) { g_win_applied++; return 1; }
 void display_quit(void) {}
 void display_mouse_want(int on) { (void)on; }
 int display_mouse_wheel_take(void) { return 0; }
+static char g_clip[128];
+static int g_mp_inited_stub, g_mp_applied, g_mp_invited, g_mp_left;
+static char g_mp_code_stub[32] = "MR-TEST1234";
+int display_clipboard_set(const char *t) { snprintf(g_clip, sizeof g_clip, "%s", t ? t : ""); return 1; }
+int display_clipboard_get(char *out, size_t cap) { snprintf(out, cap, "%s", g_clip); return g_clip[0] != 0; }
+void mp_init(void) { g_mp_inited_stub++; }
+void mp_apply_options(void) { g_mp_applied++; }
+void mp_status_text(char *buf, size_t cap) { snprintf(buf, cap, "Steam ready (Bayonetta)"); }
+int  mp_lobby_code(char *buf, size_t cap) { snprintf(buf, cap, "%s", g_mp_code_stub); return g_mp_code_stub[0] != 0; }
+int  mp_open_steam_invite(void) { g_mp_invited++; return 1; }
+int  mp_join_by_code(const char *code, char *msg_out, size_t msg_cap) {
+    if (!code || strncmp(code, "MR-", 3)) { snprintf(msg_out, msg_cap, "Invalid lobby code"); return 0; }
+    snprintf(msg_out, msg_cap, "Lobby queued! Open Local Play");
+    return 1;
+}
+void mp_leave_lobby(void) { g_mp_left++; }
 static int g_mcam = 1, g_minv = 0, g_mspin = 1;
 static float g_msens = 1.0f;
 int nnpad_mouse_cfg(float *s, int *i) { if (s) *s = g_msens; if (i) *i = g_minv; return g_mcam; }
@@ -480,6 +496,36 @@ int main(int argc, char **argv) {
     { char *d = strstr(s, "\nvsync = auto\n") + 1; memmove(d, d + 13, strlen(d + 13) + 1); }      /* a key gone: LF stays */
     spit(old, s);
     assert(gfx_ini_refresh(old) == 1 && !strstr(slurp(old), "\r\n") && strstr(slurp(old), "\nvsync = auto\n"));
+    /* Multiplayer page (F1 -> Multiplayer): deferred mp_init, live mode/privacy toggles, invite/copy/join/leave */
+    {
+        int mpp = -1, mpm = -1, mppv = -1, mpi = -1, mpc = -1, mpj = -1, mpl = -1;
+        for (int i = 0; i < NROW; i++) {
+            if (!strcmp(k_rows[i].key, "mp_page")) mpp = i;
+            if (!strcmp(k_rows[i].key, "multiplayer")) mpm = i;
+            if (!strcmp(k_rows[i].key, "steam_lobby_privacy")) mppv = i;
+            if (!strcmp(k_rows[i].key, "mp_invite")) mpi = i;
+            if (!strcmp(k_rows[i].key, "mp_copy")) mpc = i;
+            if (!strcmp(k_rows[i].key, "mp_join")) mpj = i;
+            if (!strcmp(k_rows[i].key, "mp_leave")) mpl = i;
+        }
+        assert(mpp >= 0 && mpm >= 0 && mppv >= 0 && mpi >= 0 && mpc >= 0 && mpj >= 0 && mpl >= 0);
+        AcquireSRWLockExclusive(&g_lock);
+        g_mp_inited_stub = 0;
+        sec_go(0);
+        assert(g_mp_inited_stub == 0);                     /* opening F1 must not init Steamworks until Multiplayer page opens */
+        assert(row_on(mpp) && activate(mpp, 1) && g_page == 3);
+        assert(g_mp_inited_stub == 1);
+        int prev_app = g_mp_applied;
+        change(mpm, 1, 0); assert(g_mp_applied == prev_app + 1);
+        change(mppv, 1, 0); assert(g_mp_applied == prev_app + 2);
+        assert(activate(mpi, 1) && g_mp_invited == 1);
+        assert(activate(mpc, 1) && !strcmp(g_clip, "MR-TEST1234"));
+        assert(activate(mpj, 1) && strstr(g_mp_msg, "Lobby queued") != NULL);
+        assert(activate(mpl, 1) && g_mp_left == 1);
+        page_go(0, 3);
+        assert(g_page == 0 && g_sec == 0 && g_sel == mpp);
+        ReleaseSRWLockExclusive(&g_lock);
+    }
     printf("pcmenu self-test: all checks passed\n");
     return 0;
 }

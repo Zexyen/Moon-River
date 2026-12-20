@@ -125,6 +125,8 @@ const std::vector<SettingDef>& setting_defs()
 		{"audio_output", "Audio output", "Surround sends the game's own 5.1 mix to your sound device.", {{"stereo", "Stereo"}, {"surround", "Surround (5.1)"}}, 0, "stereo"},
 		{"volume", "Volume", "100 % is the game's own level; above it loud passages can distort.",
 			{{"0", "Muted"}, {"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}, {"125", "125 %"}, {"150", "150 %"}, {"175", "175 %"}, {"200", "200 %"}}, 0, "100"},
+		{"multiplayer", "Multiplayer", "Tag Climax Local Play online over Steam (needs Steam running) or LAN.", {{"steam", "Steam"}, {"lan", "LAN"}, {"off", "Off"}}, 0, "steam"},
+		{"steam_lobby_privacy", "Steam lobby privacy", "Who can see and join your hosted Steam Tag Climax room.", {{"friends", "Friends only"}, {"public", "Public"}, {"private", "Private"}}, 0, "friends"},
 		// the launcher's own (config/launcher.ini; the game never reads it): App::sound
 		{"sounds", "Launcher sounds", "Soft ticks as you move through these screens.", {{"on", "On"}, {"off", "Off"}}, 0, nullptr, "/launcher.ini"},
 		{"graphics_preset", "Graphics preset", "Sets internal resolution, shadow resolution, HUD upscaling, ambient occlusion, debanding and model detail together. Each setting can still be changed on its own afterward.",
@@ -439,6 +441,8 @@ bool App::init(int argc, char** argv)
 			returned_code = std::atoi(argv[i + 1]);
 		else if (!std::strcmp(argv[i], "--play"))
 			want_play = play_only = true;
+		else if (!std::strcmp(argv[i], "+connect_lobby") && i + 1 < argc)
+			set_env("MR_JOIN_LOBBY", argv[++i], true);
 	if (returned_code == PROGRAM_SWITCH_EXIT)
 	{                                            // the game ended with nn::oe::ExecuteProgram: the program it asked for, now
 		const int p = program_switch_target(paths);

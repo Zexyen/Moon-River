@@ -32,6 +32,7 @@
 #include <io.h>                 /* [Recomps#1] _get_osfhandle: was implicitly declared (int return), an error in clang >= 16 */
 #include "runtime.h"
 #include "hostrt.h"
+#include "mp_net.h"
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -1076,30 +1077,33 @@ static void acc_PopOpenUsers(Ctx *c) { int program_switched_in(void); int n = (i
 static void acc_OpenUser(Ctx *c) { acc_open_handle(A0); RET(0); }
 static void acc_ShowUserSelector(Ctx *c) { wr64(A0, 1); wr64(A0 + 8, 0); RET(0); }
 static void acc_CloseUser(Ctx *c) { (void)c; }          /* the user stays open for the save-data checks (one user, one session) */
-/* The nickname of the console user is the name of the Windows user (MR_NICKNAME overrides): UTF-8, at most 32
- * bytes, NUL-terminated, in the 33-byte Nickname. */
+/* The nickname of the console user: MR_NICKNAME overrides; otherwise the Steam persona name when Steamworks
+ * is active, falling back to the OS username (UTF-8, at most 32 bytes, NUL-terminated, in the 33-byte Nickname). */
 static void acc_GetNickname(Ctx *c) {
-    static char name[33];
-    static volatile LONG ready;
-    if (InterlockedCompareExchange(&ready, 1, 0) == 0) {
-        const char *env = getenv("MR_NICKNAME");
-        char utf8[512] = "";
-        if (env && env[0]) snprintf(utf8, sizeof utf8, "%s", env);
-        else {
+    static char os_name[512];
+    static volatile LONG os_ready;
+    char utf8[512] = "";
+    const char *env = getenv("MR_NICKNAME");
+    if (env && env[0]) {
+        snprintf(utf8, sizeof utf8, "%s", env);
+    } else if (!mp_steam_persona_name(utf8, sizeof utf8)) {
+        if (InterlockedCompareExchange(&os_ready, 1, 0) == 0) {
             wchar_t wname[257] = L"";
             DWORD n = 257;
-            if (GetUserNameW(wname, &n)) WideCharToMultiByte(CP_UTF8, 0, wname, -1, utf8, sizeof utf8, NULL, NULL);
+            if (GetUserNameW(wname, &n)) WideCharToMultiByte(CP_UTF8, 0, wname, -1, os_name, sizeof os_name, NULL, NULL);
+            if (!os_name[0]) strcpy(os_name, "Player");
+            os_ready = 2;
         }
-        if (!utf8[0]) strcpy(utf8, "Player");
-        size_t len = strlen(utf8);
-        if (len > 32) { len = 32; while (len > 0 && ((unsigned char)utf8[len] & 0xc0) == 0x80) len--; }   /* cut between characters */
-        memcpy(name, utf8, len);
-        name[len] = 0;
-        ready = 2;
+        while (os_ready != 2) SwitchToThread();
+        snprintf(utf8, sizeof utf8, "%s", os_name);
     }
-    while (ready != 2) SwitchToThread();
-    memset((void *)(uintptr_t)A0, 0, 33);
-    strcpy((char *)(uintptr_t)A0, name);
+    if (!utf8[0]) strcpy(utf8, "Player");
+    size_t len = strlen(utf8);
+    if (len > 32) { len = 32; while (len > 0 && ((unsigned char)utf8[len] & 0xc0) == 0x80) len--; }   /* cut between characters */
+    char *dst = (char *)(uintptr_t)A0;
+    memset(dst, 0, 33);
+    memcpy(dst, utf8, len);
+    dst[len] = 0;
     RET(0);
 }
 static void acc_out_true(Ctx *c) { wr8(A0, 1); RET(0); }

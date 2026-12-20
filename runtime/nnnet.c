@@ -34,6 +34,7 @@
 #include <windows.h>
 #include <wincrypt.h>
 #include "sdklift.h"
+#include "mp_net.h"
 
 #pragma comment(lib, "ws2_32.lib")
 
@@ -81,7 +82,6 @@ static void glslc_absent(Ctx *c) {
     printf("\nglslc: the game called an entry point of the run-time GLSL shader compiler (absent on retail consoles).\n");
     guest_trap("run-time shader compiler (glslc) called", c->x[30] - 4);
 }
-static void ldn_MakeBroadcastAddress(Ctx *c) { RET((uint32_t)A0 | ~(uint32_t)A1); }
 static void socket_InetNtoa(Ctx *c) {
     static _Thread_local char buf[24];
     uint32_t a = (uint32_t)A0;
@@ -111,7 +111,6 @@ static void c4a_register(void);                           /* nnnet_c4a.inc: nifm
 void nnnet_register_final(void) {                          /* after every other table (nnsdk2.c): replaces the do-nothing versions */
     static const ImportDef defs[] = {
         {"_ZN2nn7friends12UserPresence10InitializeERKNS_7account3UidE", friends_UserPresence_Initialize},
-        {"_ZN2nn3ldn20MakeBroadcastAddressENS0_11Ipv4AddressENS0_10SubnetMaskE", ldn_MakeBroadcastAddress},
         {"_ZN2nn6socket8InetNtoaE7in_addr", socket_InetNtoa},
         {"_ZN2nn6socket8InetPtonEiPKcPv", socket_InetPton},
         {"_ZN2nn6socket8InetNtopEiPKvPcj", socket_InetNtop},
