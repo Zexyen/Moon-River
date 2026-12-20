@@ -64,6 +64,7 @@ uint32_t recomps_sf_override(uint64_t player, uint32_t mode);
 uint32_t recomps_sf_vis_mode(uint64_t player, uint64_t slot, uint32_t mode);
 uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle);
 void recomps_model_lod(uint64_t model);
+void recomps_mash_hud(uint64_t hud);
 "#;
 
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
@@ -1231,16 +1232,18 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             .ok_or_else(|| format!("post_lift: sf_gun override site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
         ls[i] = patch_sf_override_line(lab, &ls[i])?;
     }
-    for &(fn_hex, lab, body, hook, after) in MODEL_LOD_SITES {
-        let fname = file_of(fn_hex)?;
-        load_file(&fname, &mut modified)?;
-        let ls = modified.get_mut(&fname).unwrap();
-        let (lo, hi) = func_range(ls, fn_hex)?;
-        let pfx = format!("L_{}:", lab);
-        let i = (lo..hi)
-            .find(|&k| ls[k].starts_with(&pfx))
-            .ok_or_else(|| format!("post_lift: model_lod site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
-        ls[i] = patch_hook_line(lab, body, hook, after, "model_lod", &ls[i])?;
+    for (sites, tag) in [(MODEL_LOD_SITES, "model_lod"), (MASH_SITES, "mash")] {
+        for &(fn_hex, lab, body, hook, after) in sites {
+            let fname = file_of(fn_hex)?;
+            load_file(&fname, &mut modified)?;
+            let ls = modified.get_mut(&fname).unwrap();
+            let (lo, hi) = func_range(ls, fn_hex)?;
+            let pfx = format!("L_{}:", lab);
+            let i = (lo..hi)
+                .find(|&k| ls[k].starts_with(&pfx))
+                .ok_or_else(|| format!("post_lift: {} site L_{} not found in f_{} ({})", tag, lab, fn_hex, fname))?;
+            ls[i] = patch_hook_line(lab, body, hook, after, tag, &ls[i])?;
+        }
     }
 
     // Write modified c_*.c files (c_*.c uses per-file minimal declarations instead of funcs.h,
@@ -1267,7 +1270,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
     }
 
     log(format!(
-        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites, sf_gun {} sites, model_lod {} sites)",
+        "bayonetta2 post_lift: {} files patched (event_fix 3 hooks, prompt_fix 5 stores, fps: {} counters + {} reloads in {} files + {} smoothings + clock/present/cine/slowmo/movie, ultrawide {} sites, swap_confirm {} sites, ach_live {} sites, rebind {} sites, mouse_cam {} sites, sf_gun {} sites, model_lod {} sites, mash {} sites)",
         modified.len(),
         nticks,
         nrl,
@@ -1280,6 +1283,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         MOUSE_CAM_SITES.len(),
         SF_HOOK_SITES.len() + SF_OVERRIDE_SITES.len(),
         MODEL_LOD_SITES.len(),
+        MASH_SITES.len(),
     ));
     Ok(())
 }
@@ -1508,6 +1512,16 @@ const MODEL_LOD_SITES: &[(&str, &str, &str, &str, bool)] = &[(
     "{  uint64_t a = c->x[19] + 704ULL; wr32(a, 0U);  }",
     "recomps_model_lod(c->x[19]);",
     true,
+)];
+
+/// Mash assist (issue #140, game_shim_eh.c recomps_mash_hud): f_7100d353e0 is the per-frame update of the button-prompt
+/// HUD that loads hud1_qte_01 / hud1_qte_02 (x19 the HUD, + 8 in use, + 336 its state); the hook sees it while it is on screen.
+const MASH_SITES: &[(&str, &str, &str, &str, bool)] = &[(
+    "7100d353e0",
+    "7100d35400",
+    "{  uint64_t a = c->x[19] + 336ULL; c->x[8] = (uint64_t)(rd32(a));  }",
+    "recomps_mash_hud(c->x[19]);",
+    false,
 )];
 
 /// Live achievement evaluation sites (after save_obj state mutations):
@@ -2229,6 +2243,15 @@ mod tests {
                 .unwrap(),
             vis
         );
+    }
+
+    #[test]
+    fn mash_patch_site_and_idempotent() {
+        for &(_, lab, body, hook, after) in MASH_SITES {
+            let out = patch_hook_line(lab, body, hook, after, "mash", &format!("L_{}: {}", lab, body)).unwrap();
+            assert_eq!(out, format!("L_{}: {} {}   /* [mash] */", lab, hook, body));
+            assert_eq!(patch_hook_line(lab, body, hook, after, "mash", &out).unwrap(), out);
+        }
     }
 
     #[test]

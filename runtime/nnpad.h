@@ -18,6 +18,8 @@ int  nnpad_button_prompts(void);                /* [Recomps#1] [general] button_
 void nnpad_prompts_used(int keyboard);          /* player 1 used a pad (0) or the keyboard / mouse (1): button_prompts = auto follows */
 int  nnpad_prompts_by_letter(void);             /* [Recomps#1] finding 148: player 1's face buttons by printed letter (A = the bottom button) */
 int  nnpad_menu_swapped(void);                  /* [moonriver] [general] swap_confirm, for the device in use: menus confirm with the bottom button, back with the right one */
+int  nnpad_mash_assist(void);                   /* [moonriver] [general] mash_assist on? (issue #140) */
+int  nnpad_mash_assist_set(const char *val);    /* on / off, written and applied at once */
 const char *nnpad_deadzone_setting(void);       /* [moonriver] [general] deadzone as written ("0.10"); set: 0.00..0.90, written and applied at once */
 int  nnpad_deadzone_set(const char *val);
 int  nnpad_bind_get(unsigned char *out);        /* [moonriver] [general] bind_controls: 1 = custom (out[0..15] filled), 0 = game's Control Type */

@@ -473,6 +473,15 @@
       "defaults": { "general/swap_confirm": "off" }
     },
     {
+      "id": "mash_assist", "label": "Mash assist", "group": "Controls", "in": "controllers",
+      "help": "Hold the button instead of pressing it rapidly in Torture Attacks and other mash prompts.",
+      "choices": [
+        { "label": "Off", "set": { "general/mash_assist": "off" } },
+        { "label": "On", "set": { "general/mash_assist": "on" } }
+      ],
+      "defaults": { "general/mash_assist": "off" }
+    },
+    {
       "id": "deadzone", "label": "Stick dead zone", "group": "Controls", "in": "controllers",
       "help": "How far a stick moves before the game sees it, both sticks. Raise it if a stick moves the character or the camera on its own.",
       "choices": [

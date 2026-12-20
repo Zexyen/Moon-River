@@ -105,6 +105,11 @@ jobs:
           clang -O2 -Wall -Wextra -Werror -I runtime tests/mouse_spin_test.c -lm -o "$RUNNER_TEMP/mouse_spin_test"
           "$RUNNER_TEMP/mouse_spin_test"
 
+      - name: Mash assist (runtime/mash_assist.h, issue #140)
+        run: |
+          clang -O2 -Wall -Wextra -Werror -I runtime tests/mash_assist_test.c -o "$RUNNER_TEMP/mash_assist_test"
+          "$RUNNER_TEMP/mash_assist_test"
+
       - name: Language selection (games/bayonetta2/runtime/language_pick.h)
         run: |
           clang -O2 -Wall -I games/bayonetta2/runtime tests/language_pick_test.c -o "$RUNNER_TEMP/language_pick_test"
