@@ -220,6 +220,10 @@ fn main() {
             }
         }
         Some("runtimes") => std::process::exit(runtimes::main(&repo_root(&args), &args[1..])),
+        Some("textures") => {
+            let repo = repo_root(&args);
+            game::textures::main(&args[1..], &repo).unwrap_or_else(|e| die(e));
+        }
         Some("wiiu-textures") => {
             let repo = repo_root(&args);
             game::wiiu_textures::main(&args[1..], &repo).unwrap_or_else(|e| die(e));
