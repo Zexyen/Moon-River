@@ -40,6 +40,7 @@ typedef struct {
     float mouse_sens;                   /* [Recomps#1] [keyboard] mouse_sensitivity (default 1.0) */
     int prompts;                        /* [Recomps#1] [general] button_prompts: 0 auto, 1 switch, 2 playstation, 3 xbox */
     int menu_swap;                      /* [moonriver] [general] swap_confirm */
+    int mash_assist;                    /* [moonriver] [general] mash_assist (issue #140) */
     unsigned char bind[16]; int bind_on;/* [moonriver] [general] bind_controls (r[logical] = physical Pro button) */
     int input;                          /* [Recomps#1] [general] input: 0 both, 1 keyboard (pads unused), 2 controller (keyboard and mouse unused) */
 } Cfg;
@@ -167,6 +168,9 @@ static const char *const g_default_ini =
 "; Menus confirm with the bottom button and go back with the right one, and their button prompts show it: on / off.\r\n"
 ";   Gameplay keeps its buttons (rebind them with bind_controls below or in PC Settings), and the keyboard its keys.\r\n"
 "swap_confirm = off\r\n"
+"; Mash assist: on / off. On: in a Torture Attack or another mash prompt, holding the button counts as pressing it rapidly.\r\n"
+";   Everything else plays the same.\r\n"
+"mash_assist = off\r\n"
 "; Gameplay button rebinding (controllers only; menus keep their buttons and keyboard keys stay in [keyboard] below).\r\n"
 ";   game = use the game's own Control Type (A-D). Or 16 Pro button names in Type A order (A B X Y STICK_L STICK_R L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN),\r\n"
 ";   e.g. edited from PC Settings (F1 / Start+Select) -> Controls.\r\n"
@@ -421,6 +425,7 @@ static void cfg_parse(Cfg *c, char *text) {
         else if (sect == 1 && !_stricmp(key, "button_prompts"))                                /* [Recomps#1] */
             c->prompts = prompts_value(val);
         else if (sect == 1 && !_stricmp(key, "swap_confirm")) c->menu_swap = !_stricmp(val, "on");
+        else if (sect == 1 && !_stricmp(key, "mash_assist")) c->mash_assist = !_stricmp(val, "on");
         else if (sect == 1 && !_stricmp(key, "bind_controls")) c->bind_on = parse_bind(val, c->bind);
         else if (sect == 1 && !_stricmp(key, "ignore")) { if (c->nignore < 16) snprintf(c->ignore[c->nignore++], sizeof c->ignore[0], "%s", val); }
         else if (sect == 1) {
@@ -1094,6 +1099,18 @@ int nnpad_deadzone_set(const char *val) {
 }
 static volatile int g_prompts_kb;                    /* the last device player 1 used was the keyboard */
 void nnpad_prompts_used(int keyboard) { g_prompts_kb = keyboard; }
+/* [moonriver] mash_assist (issue #140), the same way */
+int nnpad_mash_assist(void) {
+    lock(); if (!g_cfg.path[0]) cfg_load(1); int on = g_cfg.mash_assist; unlock();
+    return on;
+}
+int nnpad_mash_assist_set(const char *val) {
+    lock();
+    int ok = cfg_key_set("mash_assist", val);
+    if (ok) g_cfg.mash_assist = !_stricmp(val, "on");
+    unlock();
+    return ok;
+}
 /* swap_confirm in force: only for a pad, or Enter would go back and the keyboard's prompts (its keys, on the A and B pictures) would lie;
  * and not when A is the bottom button already (GameCube pads, a [device] layout or map.A): the swap would put confirm back on the right */
 int nnpad_menu_swapped(void) {
@@ -1778,6 +1795,7 @@ int nnpad_selftest(const NnHidHooks *h) {
         int ok = !strcmp(nnpad_menu_swap_setting(), "on") && nnpad_menu_swap_set("off") && !strcmp(nnpad_menu_swap_setting(), "off");
         { size_t n = 0; char *t = read_file(g_cfg.path, &n); ok = ok && t && strstr(t, "swap_confirm = off\r\n[keyboard]") && strstr(t, "deadzone = 0.10\r\n"); free(t); }
         check(ok, "swap_confirm read from the ini; set keeps the file's other lines");
+        check(!nnpad_mash_assist() && nnpad_mash_assist_set("on") && nnpad_mash_assist() == 1 && nnpad_mash_assist_set("off") && !nnpad_mash_assist(), "mash_assist: off unless the ini says on; set writes it and applies at once");
         {   /* deadzone: the panel's setter checks the range, writes [general] and applies live (axis.RX = leftx above: st[2]) */
             int dz_ok = !strcmp(nnpad_deadzone_setting(), "0.10") && !nnpad_deadzone_set("-0.05") && !nnpad_deadzone_set("0.95") && !nnpad_deadzone_set("abc");
             SDL_SetJoystickVirtualAxis(js[0], SDL_GAMEPAD_AXIS_LEFTX, 6553); settle(); h->state(0, &btn, st, &attr);      /* ~0.20 > 0.10 */

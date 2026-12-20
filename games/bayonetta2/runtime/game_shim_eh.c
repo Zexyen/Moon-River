@@ -13,6 +13,7 @@
  * Linux game.so and Windows -nostdlib game.dll (UCRT only). */
 #include "game_shim.c"
 #include "rebind.h"
+#include "mash_assist.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1052,6 +1053,31 @@ static void mouse_cam_tick(void) {                          /* once a frame: an 
     g_mouse_cam_ran = 0;
 }
 
+/* [moonriver] Mash assist (issue #140, runtime/mash_assist.h; [general] mash_assist of controllers.ini, off by default).
+ * f_7100d353e0 is the per-frame update of the mash prompt's HUD (the button and its MEGATON count in a Torture Attack; it
+ * loads hud1_qte_01 / hud1_qte_02): + 8 in use, + 336 its state (0 loading, 1 and 2 taking presses, 3 leaving), + 404 set
+ * once it is done, + 428 the presses counted. It calls here while the prompt is up (post_lift.rs MASH_SITES); the frame's
+ * pad words are then rewritten for a held face button, so the rest of the game's input is never touched. */
+__declspec(dllexport) volatile int game_mash_assist;       /* nnhid.c: [general] mash_assist is on */
+static int g_mash_live;                                     /* pad frames the prompt still counts as up */
+static int mash_log(void) { static int on = -1; if (on < 0) on = getenv("MR_MASH_LOG") != NULL; return on; }     /* test aid */
+void recomps_mash_hud(uint64_t hud) {
+    uint32_t st = rd32(hud + 336ULL);
+    if ((st == 1u || st == 2u) && !rd32(hud + 404ULL)) g_mash_live = 2;
+    if (mash_log()) { static uint32_t n; if (rd32(hud + 428ULL) != n) printf("mash assist: %u presses counted\n", n = rd32(hud + 428ULL)); }
+}
+static void mash_tick(uint64_t pad) {
+    static MashAssist s;
+    static int was;
+    int live = g_mash_live > 0;
+    if (live) g_mash_live--;
+    if (live != was && mash_log()) printf("mash assist: prompt %s (option %s)\n", live ? "up" : "gone", game_mash_assist ? "on" : "off");
+    was = live;
+    uint32_t w[4] = {rd32(pad), rd32(pad + 4ULL), rd32(pad + 8ULL), rd32(pad + 12ULL)};
+    mash_assist_step(&s, live && game_mash_assist && rebind_gameplay_focus(), uncap_now_ns(), w);
+    for (uint64_t i = 0; i < 4; i++) if (rd32(pad + i * 4ULL) != w[i]) wr32(pad + i * 4ULL, w[i]);
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
     (void)c;
@@ -1074,7 +1100,7 @@ void recomps_rebind_pad(Ctx *c) {
     if (active) {
         uint8_t r[16];
         rebind_snapshot(r);
-        if (!rb_valid(r)) { s_was_active = 0; return; }
+        if (!rb_valid(r)) { s_was_active = 0; mash_tick(pad); return; }
         uint32_t held = rd32(pad + 0ULL);
         uint32_t rep  = rd32(pad + 12ULL);
         uint32_t out  = rb_to_game(r, held);
@@ -1099,6 +1125,7 @@ void recomps_rebind_pad(Ctx *c) {
         wr32(pad + 12ULL, 0u);
         s_was_active = 0;
     }
+    mash_tick(pad);
 }
 
 /* Called at the end of f_7100d900c8 and f_7100d900dc: when custom rebinding is active, gameplay

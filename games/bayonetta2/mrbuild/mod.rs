@@ -28,6 +28,7 @@ pub const EXPORTS: &[&str] = &[
     "game_rebind_on",
     "game_control_type",
     "game_mouse_spin",
+    "game_mash_assist",
     "game_mouse_cam",
     "game_mouse_cam_live",
     "game_model_lod",

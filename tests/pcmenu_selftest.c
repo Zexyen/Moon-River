@@ -52,6 +52,9 @@ static const char *g_menu_swap = "off";
 const char *nnpad_menu_swap_setting(void) { return g_menu_swap; }
 int nnpad_menu_swap_set(const char *val) { g_menu_swap = val; return 1; }
 int nnpad_menu_swapped(void) { return !strcmp(g_menu_swap, "on"); }
+static int g_mash;
+int nnpad_mash_assist(void) { return g_mash; }
+int nnpad_mash_assist_set(const char *val) { g_mash = !strcmp(val, "on"); return 1; }
 static const char *g_deadzone = "0.10";
 const char *nnpad_deadzone_setting(void) { return g_deadzone; }
 int nnpad_deadzone_set(const char *val) { g_deadzone = val; return 1; }

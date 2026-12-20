@@ -569,6 +569,8 @@ extern __declspec(dllimport) volatile int game_mouse_cam[2], game_mouse_cam_live
 int nnpad_mouse_spin(void);                             /* nnpad_sdl.c (issue #58) */
 void display_mouse_want(int on); void display_mouse_take(int *dx, int *dy);      /* display.c */
 extern __declspec(dllimport) volatile int game_mouse_spin;                       /* game_shim_eh.c (issue #58) */
+int nnpad_mash_assist(void);                            /* nnpad_sdl.c (issue #140) */
+extern __declspec(dllimport) volatile int game_mash_assist;                      /* game_shim_eh.c (issue #140) */
 static MouseSpin g_mouse_spin;
 static int g_used = -1;                                     /* the device player 1 used last: 0 pad, 1 keyboard / mouse, -1 none yet */
 static int mouse_stick(int *ox, int *oy, int *ax, int *ay) {
@@ -678,6 +680,7 @@ static void fill_pad(uint64_t out, uint32_t id, int style_is_fullkey) {
     }
     if (id == 0) {                                            /* which device player 1 uses now: button prompts follow it (nnpad_button_prompts) */
         if (prompts_used >= 0 && prompts_used != g_used) { g_used = prompts_used; nnpad_prompts_used(g_used); }
+        if (!g_pad_test) game_mash_assist = nnpad_mash_assist();   /* [moonriver] issue #140: the game library follows [general] mash_assist */
         if (!g_pad_test) prompts_menu_swap_tick();            /* [moonriver] keep in-game menu confirm/cancel masks & guide icons in sync with swap_confirm */
     }
     if (id == 0) record_or_replay(&buttons, &lx, &ly);
