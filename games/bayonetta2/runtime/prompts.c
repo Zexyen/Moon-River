@@ -7,7 +7,8 @@
  *     all menu, HUD, tutorial, combo-list, QTE and action-prompt buttons; non-button icons (kick/punch/gun/jump,
  *     HOLD/AIR, etc.) remain untouched from the game's own texture.
  *   - hud1_main (512x1024 BC3, identical across all languages):
- *     the 4 large HUD action buttons (hud1_actbutton_L, R, ZL, ZR), patching only their 4x4 BC3 blocks.
+ *     the 4 large HUD action buttons (hud1_actbutton_L, R, ZL, ZR) and, for keyboard bindings, the action prompt's
+ *     left stick (hud1_actbtn_stick_01, 02), patching only their 4x4 BC3 blocks.
  *   - tutorial_btn (128x64 RGBA8, identical across all languages):
  *     left-stick up/down tutorial icons (btn_029, btn_030) for keyboard bindings.
  *
@@ -1064,6 +1065,11 @@ static void hud_paint_cb(uint8_t *rgba, int pitch, int ox, int oy, int rw, int r
     else draw_trigger(rgba, pitch, ox, oy, rw, rh, c->fam == 2 ? "R2" : "RT", 0);
 }
 
+static void hud_stick_cb(uint8_t *rgba, int pitch, int ox, int oy, int rw, int rh, void *ud) {
+    if (ud) draw_kb_wasd(rgba, pitch, ox, oy, rw, rh, ud);
+    else clear_cell(rgba, pitch, ox, oy, rw, rh);
+}
+
 static void patch_hud1(uint8_t *bc3, int w, int h, int fam, const int kb[24]) {
     if (fam <= 1 || w != 512 || h != 1024) return;
     /* hud1_actbutton_L, R, ZL, ZR in hud1.uvd */
@@ -1076,6 +1082,11 @@ static void patch_hud1(uint8_t *bc3, int w, int h, int fam, const int kb[24]) {
     for (int i = 0; i < 4; i++) {
         HudPaintCtx ctx = { fam, slots[i].kind, kb[slots[i].kb_idx] };
         patch_bc3_rect(bc3, w, h, slots[i].x, slots[i].y, slots[i].w, slots[i].h, hud_paint_cb, &ctx);
+    }
+    if (fam == 4) {
+        /* The rotate / push left stick action prompt is two sprites: the stick's head gets the move keys, its stem goes. */
+        patch_bc3_rect(bc3, w, h, 200, 676, 58, 46, hud_stick_cb, (void *)&kb[16]);     /* hud1_actbtn_stick_01 */
+        patch_bc3_rect(bc3, w, h, 124, 900, 36, 30, hud_stick_cb, NULL);                /* hud1_actbtn_stick_02 */
     }
 }
 

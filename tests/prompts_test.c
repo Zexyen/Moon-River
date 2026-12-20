@@ -144,6 +144,16 @@ int main(void) {
     /* Block at (400, 16) = block (100, 4) is inside hud1_actbutton_ZL -> must change */
     size_t zl_off = ((size_t)4 * 128 + 100) * 16;
     CHECK(memcmp(bc3_buf + zl_off, bc3_base + zl_off, 16) != 0, "hud1_main patches hud1_actbutton_ZL BC3 blocks");
+    /* The action prompt's stick, head (200, 676) = block (50, 169) and stem (124, 900) = block (31, 225): pad leaves it, KB repaints it */
+    size_t head_off = ((size_t)169 * 128 + 50) * 16, stem_off = ((size_t)225 * 128 + 31) * 16;
+    CHECK(memcmp(bc3_buf + head_off, bc3_base + head_off, 16) == 0 && memcmp(bc3_buf + stem_off, bc3_base + stem_off, 16) == 0,
+          "hud1_main keeps the action prompt stick on PlayStation");
+    prompts_patch_ex(6, bc3_buf, 512, 1024, TEX_FMT_RGBA_DXT5, 4, 0, 1, g_kb);
+    CHECK(memcmp(bc3_buf + head_off, bc3_base + head_off, 16) != 0, "hud1_main patches hud1_actbtn_stick_01 on KB");
+    uint8_t stem[4 * 4 * 4];
+    tex_decode_rgba8(TEX_FMT_RGBA_DXT5, bc3_buf + stem_off, 4, 4, stem);
+    CHECK(stem[3] == 0 && stem[63] == 0, "hud1_main clears hud1_actbtn_stick_02 on KB");
+    CHECK(memcmp(bc3_buf, bc3_base, 16 * 32) == 0, "hud1_main preserves unrelated BC3 blocks bit-exact on KB");
     free(bc3_base); free(bc3_buf);
 
     /* 5. tutorial_btn: untouched on PS/Xbox, patched on KB */
