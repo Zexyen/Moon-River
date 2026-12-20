@@ -20,15 +20,15 @@ use std::time::Instant;
 // --------------------------------------------------------------------------- endian helpers
 
 #[inline]
-fn r_u16_le(b: &[u8], o: usize) -> u16 {
+pub(super) fn r_u16_le(b: &[u8], o: usize) -> u16 {
     u16::from_le_bytes([b[o], b[o + 1]])
 }
 #[inline]
-fn r_u32_le(b: &[u8], o: usize) -> u32 {
+pub(super) fn r_u32_le(b: &[u8], o: usize) -> u32 {
     u32::from_le_bytes([b[o], b[o + 1], b[o + 2], b[o + 3]])
 }
 #[inline]
-fn r_u64_le(b: &[u8], o: usize) -> u64 {
+pub(super) fn r_u64_le(b: &[u8], o: usize) -> u64 {
     u64::from_le_bytes(b[o..o + 8].try_into().unwrap())
 }
 #[inline]
@@ -561,12 +561,12 @@ fn parse_utf(buf: &[u8]) -> Result<Vec<HashMap<String, UtfVal>>, String> {
 }
 
 #[derive(Clone)]
-struct CpkEntry {
-    file_offset: u64,
-    file_size: usize,
+pub(super) struct CpkEntry {
+    pub(super) file_offset: u64,
+    pub(super) file_size: usize,
 }
 
-fn read_cpk_toc<F>(mut read_fn: F) -> Result<HashMap<String, CpkEntry>, String>
+pub(super) fn read_cpk_toc<F>(mut read_fn: F) -> Result<HashMap<String, CpkEntry>, String>
 where
     F: FnMut(u64, usize) -> Result<Vec<u8>, String>,
 {
@@ -599,7 +599,7 @@ where
     Ok(entries)
 }
 
-fn crilayla_decompress(src: &[u8]) -> Result<Vec<u8>, String> {
+pub(super) fn crilayla_decompress(src: &[u8]) -> Result<Vec<u8>, String> {
     if src.len() < 16 || &src[0..8] != b"CRILAYLA" {
         return Ok(src.to_vec());
     }
@@ -730,7 +730,7 @@ fn parse_wta(wta: &[u8], be: bool) -> Option<WtaInfo> {
 
 // --------------------------------------------------------------------------- Tegra data_size + tex_pack_hash (mirrors runtime/tex_decode.c & tex_pack.c)
 
-fn tex_pack_hash(p: &[u8]) -> u64 {
+pub(super) fn tex_pack_hash(p: &[u8]) -> u64 {
     let mut h = 0x9E37_79B9_7F4A_7C15u64 ^ (p.len() as u64);
     for chunk in p.chunks_exact(8) {
         let w = u64::from_le_bytes(chunk.try_into().unwrap());
@@ -747,7 +747,7 @@ fn tex_rule_mip_bh_log2(hrows: usize, mut bh0: usize) -> usize {
     bh0
 }
 
-fn tegra_2d_data_size(w: usize, h: usize, levels: usize, bw: usize, bh: usize, bpb: usize, bh_log2: usize) -> usize {
+pub(super) fn tegra_2d_data_size(w: usize, h: usize, levels: usize, bw: usize, bh: usize, bpb: usize, bh_log2: usize) -> usize {
     let mut off = 0usize;
     for l in 0..levels {
         let mw = (w >> l).max(1);
@@ -763,7 +763,7 @@ fn tegra_2d_data_size(w: usize, h: usize, levels: usize, bw: usize, bh: usize, b
     off
 }
 
-fn bntx_astc_info(bntx_fmt: u32) -> Option<(u32, usize, usize)> {
+pub(super) fn bntx_astc_info(bntx_fmt: u32) -> Option<(u32, usize, usize)> {
     // Returns (nvn_unorm_format, block_w, block_h) for ASTC formats
     match bntx_fmt >> 8 {
         0x2D => Some((0x79, 4, 4)),
@@ -894,17 +894,17 @@ fn gx2_mip_params(w_px: usize, h_px: usize, is_bc: bool, base_tm: u32, base_pitc
 // --------------------------------------------------------------------------- Texture pack entry & builder
 
 #[derive(Clone)]
-struct PackedTex {
-    hash: u64,
-    data_size: u64,
-    format: u32,
-    width: u32,
-    height: u32,
-    levels: u16,
-    layers: u16,
-    out_fmt: u16,
-    raw_len: u32,
-    stored: Vec<u8>,
+pub(super) struct PackedTex {
+    pub(super) hash: u64,
+    pub(super) data_size: u64,
+    pub(super) format: u32,
+    pub(super) width: u32,
+    pub(super) height: u32,
+    pub(super) levels: u16,
+    pub(super) layers: u16,
+    pub(super) out_fmt: u16,
+    pub(super) raw_len: u32,
+    pub(super) stored: Vec<u8>,
 }
 
 fn align_up(v: usize, a: usize) -> usize {
@@ -1116,6 +1116,118 @@ fn process_dat_pair(sw_raw: &[u8], wu_raw: &[u8]) -> Result<Vec<PackedTex>, Stri
     Ok(out)
 }
 
+/// Writes a texture pack (index.mrx, <prefix>N.mrx shards, `complete`) in the format of runtime/tex_pack.c / tex_pack.h.
+pub(super) struct PackWriter {
+    out_dir: PathBuf,
+    prefix: &'static str,
+    seen: HashSet<(u64, u64, u32, u32, u32, u16, u16)>,
+    shard_names: Vec<String>,
+    shard_file: Option<File>,
+    shard_off: u64,
+    pub(super) entries: Vec<(u64, u64, u64, u32, u32, u32, u32, u32, u16, u16, u16, u16)>,
+    pub(super) total_raw: u64,
+    pub(super) total_stored: u64,
+}
+
+impl PackWriter {
+    const SHARD_LIMIT: u64 = 512 * 1024 * 1024;
+
+    /// Removes the `complete` marker: the pack counts only once finish() has written it again.
+    pub(super) fn new(out_dir: &Path, prefix: &'static str) -> Result<Self, String> {
+        fs::create_dir_all(out_dir).map_err(|e| format!("{}: {}", out_dir.display(), e))?;
+        let _ = fs::remove_file(out_dir.join("complete"));
+        Ok(PackWriter {
+            out_dir: out_dir.to_path_buf(),
+            prefix,
+            seen: HashSet::new(),
+            shard_names: Vec::new(),
+            shard_file: None,
+            shard_off: 0,
+            entries: Vec::new(),
+            total_raw: 0,
+            total_stored: 0,
+        })
+    }
+
+    fn key(t: &PackedTex) -> (u64, u64, u32, u32, u32, u16, u16) {
+        (t.hash, t.data_size, t.format, t.width, t.height, t.levels, t.layers)
+    }
+
+    pub(super) fn has(&self, t: &PackedTex) -> bool {
+        self.seen.contains(&Self::key(t))
+    }
+
+    /// false: the pack already holds a texture with this key.
+    pub(super) fn add(&mut self, t: PackedTex) -> Result<bool, String> {
+        if !self.seen.insert(Self::key(&t)) {
+            return Ok(false);
+        }
+        if self.shard_file.is_none() || (self.shard_off > 0 && self.shard_off + t.stored.len() as u64 > Self::SHARD_LIMIT) {
+            let name = format!("{}{}.mrx", self.prefix, self.shard_names.len());
+            self.shard_file = Some(File::create(self.out_dir.join(&name)).map_err(|e| format!("{}: {}", name, e))?);
+            self.shard_names.push(name);
+            self.shard_off = 0;
+        }
+        self.shard_file.as_mut().unwrap().write_all(&t.stored).map_err(|e| format!("shard write: {}", e))?;
+        self.entries.push((
+            t.hash,
+            t.data_size,
+            self.shard_off,
+            t.stored.len() as u32,
+            t.raw_len,
+            t.format,
+            t.width,
+            t.height,
+            t.levels,
+            t.layers,
+            (self.shard_names.len() - 1) as u16,
+            t.out_fmt,
+        ));
+        self.shard_off += t.stored.len() as u64;
+        self.total_raw += t.raw_len as u64;
+        self.total_stored += t.stored.len() as u64;
+        Ok(true)
+    }
+
+    /// Writes the sorted index and the marker: (textures, raw bytes, stored bytes, shards).
+    pub(super) fn finish(mut self) -> Result<(usize, u64, u64, usize), String> {
+        self.shard_file = None;
+        let (mut entries, shard_names, out_dir) = (std::mem::take(&mut self.entries), &self.shard_names, &self.out_dir);
+        // Write sorted index.mrx (format documented in runtime/tex_pack.c / tex_pack.h)
+        entries.sort_by_key(|e| e.0);
+        let mut idx = File::create(out_dir.join("index.mrx")).map_err(|e| format!("index.mrx: {}", e))?;
+        idx.write_all(b"MRXI").map_err(|e| e.to_string())?;
+        idx.write_all(&1u32.to_le_bytes()).map_err(|e| e.to_string())?;
+        idx.write_all(&(shard_names.len() as u32).to_le_bytes()).map_err(|e| e.to_string())?;
+        idx.write_all(&(entries.len() as u32).to_le_bytes()).map_err(|e| e.to_string())?;
+        for name in shard_names.iter() {
+            let mut slot = [0u8; 32];
+            let nb = name.as_bytes();
+            slot[..nb.len().min(31)].copy_from_slice(&nb[..nb.len().min(31)]);
+            idx.write_all(&slot).map_err(|e| e.to_string())?;
+        }
+        for e in &entries {
+            idx.write_all(&e.0.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.1.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.2.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.3.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.4.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.5.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.6.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.7.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.8.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.9.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.10.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&e.11.to_le_bytes()).map_err(|e| e.to_string())?;
+            idx.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
+        }
+        drop(idx);
+
+        fs::write(out_dir.join("complete"), format!("{}\n", entries.len())).map_err(|e| format!("complete: {}", e))?;
+        Ok((entries.len(), self.total_raw, self.total_stored, shard_names.len()))
+    }
+}
+
 // --------------------------------------------------------------------------- CLI entry point
 
 pub fn main(args: &[String], repo: &Path) -> Result<(), String> {
@@ -1215,21 +1327,8 @@ pub fn main(args: &[String], repo: &Path) -> Result<(), String> {
         wu_cpk_names.len()
     );
 
-    // Prepare output folder (remove stale marker while building)
-    fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {}", out_dir.display(), e))?;
-    let _ = fs::remove_file(out_dir.join("complete"));
-
-    // Process in batches so disk I/O stays sequential while CPU decompression/deswizzling/LZ4 runs in parallel!
+    let mut pack = PackWriter::new(&out_dir, "wiiu")?;
     const BATCH: usize = 64;
-    const SHARD_LIMIT: u64 = 512 * 1024 * 1024;
-    let mut seen_keys: HashSet<(u64, u64, u32, u32, u32, u16, u16)> = HashSet::new();
-    let mut shard_names: Vec<String> = Vec::new();
-    let mut shard_idx: u16 = 0;
-    let mut shard_file: Option<File> = None;
-    let mut shard_off: u64 = 0;
-    let mut entries: Vec<(u64, u64, u64, u32, u32, u32, u32, u32, u16, u16, u16, u16)> = Vec::new();
-    let mut total_raw = 0u64;
-    let mut total_stored = 0u64;
     let mut bc1_cnt = 0usize;
     let mut bc3_cnt = 0usize;
 
@@ -1260,38 +1359,10 @@ pub fn main(args: &[String], repo: &Path) -> Result<(), String> {
 
         for texs in results {
             for t in texs {
-                let dedup_key = (t.hash, t.data_size, t.format, t.width, t.height, t.levels, t.layers);
-                if !seen_keys.insert(dedup_key) {
-                    continue;
+                let out_fmt = t.out_fmt;
+                if pack.add(t)? {
+                    if out_fmt == 0x42 { bc1_cnt += 1; } else if out_fmt == 0x44 { bc3_cnt += 1; }
                 }
-                if shard_file.is_none() || (shard_off > 0 && shard_off + t.stored.len() as u64 > SHARD_LIMIT) {
-                    if shard_file.is_some() {
-                        shard_idx += 1;
-                    }
-                    let name = format!("wiiu{}.mrx", shard_idx);
-                    shard_file = Some(File::create(out_dir.join(&name)).map_err(|e| format!("{}: {}", name, e))?);
-                    shard_names.push(name);
-                    shard_off = 0;
-                }
-                shard_file.as_mut().unwrap().write_all(&t.stored).map_err(|e| format!("shard write: {}", e))?;
-                entries.push((
-                    t.hash,
-                    t.data_size,
-                    shard_off,
-                    t.stored.len() as u32,
-                    t.raw_len,
-                    t.format,
-                    t.width,
-                    t.height,
-                    t.levels,
-                    t.layers,
-                    shard_idx,
-                    t.out_fmt,
-                ));
-                shard_off += t.stored.len() as u64;
-                total_raw += t.raw_len as u64;
-                total_stored += t.stored.len() as u64;
-                if t.out_fmt == 0x42 { bc1_cnt += 1; } else if t.out_fmt == 0x44 { bc3_cnt += 1; }
             }
         }
 
@@ -1301,57 +1372,25 @@ pub fn main(args: &[String], repo: &Path) -> Result<(), String> {
                 "[{}/{}] textures ({} unique, {:.1} MB written)",
                 done,
                 total_dats,
-                entries.len(),
-                total_stored as f64 / (1024.0 * 1024.0)
+                pack.entries.len(),
+                pack.total_stored as f64 / (1024.0 * 1024.0)
             );
         }
     }
-    drop(shard_file);
 
-    if entries.is_empty() {
+    if pack.entries.is_empty() {
         return Err("no matching Wii U textures were converted (check that the dump is Bayonetta 2)".into());
     }
-
-    // Write sorted index.mrx (format documented in runtime/tex_pack.c / tex_pack.h)
-    entries.sort_by_key(|e| e.0);
-    let mut idx = File::create(out_dir.join("index.mrx")).map_err(|e| format!("index.mrx: {}", e))?;
-    idx.write_all(b"MRXI").map_err(|e| e.to_string())?;
-    idx.write_all(&1u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    idx.write_all(&(shard_names.len() as u32).to_le_bytes()).map_err(|e| e.to_string())?;
-    idx.write_all(&(entries.len() as u32).to_le_bytes()).map_err(|e| e.to_string())?;
-    for name in &shard_names {
-        let mut slot = [0u8; 32];
-        let nb = name.as_bytes();
-        slot[..nb.len().min(31)].copy_from_slice(&nb[..nb.len().min(31)]);
-        idx.write_all(&slot).map_err(|e| e.to_string())?;
-    }
-    for e in &entries {
-        idx.write_all(&e.0.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.1.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.2.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.3.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.4.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.5.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.6.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.7.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.8.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.9.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.10.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&e.11.to_le_bytes()).map_err(|e| e.to_string())?;
-        idx.write_all(&0u32.to_le_bytes()).map_err(|e| e.to_string())?;
-    }
-    drop(idx);
-
-    fs::write(out_dir.join("complete"), format!("{}\n", entries.len())).map_err(|e| format!("complete: {}", e))?;
+    let (n_entries, total_raw, total_stored, n_shards) = pack.finish()?;
     println!(
         "[wiiu-textures] done in {:.1}s: {} unique textures ({} BC1, {} BC3), {:.2} GiB raw -> {:.2} GiB in {} shards -> {}",
         t0.elapsed().as_secs_f64(),
-        entries.len(),
+        n_entries,
         bc1_cnt,
         bc3_cnt,
         total_raw as f64 / (1024.0 * 1024.0 * 1024.0),
         total_stored as f64 / (1024.0 * 1024.0 * 1024.0),
-        shard_names.len(),
+        n_shards,
         out_dir.display()
     );
     Ok(())

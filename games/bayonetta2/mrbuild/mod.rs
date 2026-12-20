@@ -11,6 +11,9 @@ pub use post_lift_impl::post_lift;
 #[path = "wiiu_textures.rs"]
 pub mod wiiu_textures;
 
+#[path = "textures.rs"]
+pub mod textures;
+
 /// the folder under games/
 pub const NAME: &str = "bayonetta2";
 

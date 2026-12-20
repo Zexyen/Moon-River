@@ -286,10 +286,10 @@ std::string minutes(double s)
 	return b;
 }
 
-// converted textures (a BC7 pack of the game's ASTC textures, runtime/tex_pack.c): off until the game's build tool has a
-// `textures` command that makes the pack; the sizes below are the first game's and want measuring again
-const bool TEXTURES = false;
-const double TEX_NEED = 19.5e9;
+// converted textures (a BC7 pack of the game's ASTC textures, runtime/tex_pack.c), made by `mrbuild textures` (#55):
+// 2.3 GB for the 5906 textures of version 1.2, with room to spare
+const bool TEXTURES = true;
+const double TEX_NEED = 3e9;
 double folder_bytes(const std::string& dir)
 {
 	std::error_code ec;
@@ -1776,17 +1776,17 @@ void App::refresh_settings(int bumped)
 	const bool on = ini_get(paths.config + "/graphics.ini", "", "bc7_textures", "on") == "on";
 	char note[320];
 	if (complete && !on)
-		std::snprintf(note, sizeof note, "Turned off: %.1f GB kept in build/cache/bc7, and the game decodes textures as it comes to them. Turn them on for a sharper picture and less CPU work.", used / 1e9);
+		std::snprintf(note, sizeof note, "Turned off: %.1f GB kept in build/cache/bc7, and the game decodes textures as it comes to them. Turn them on for less CPU work and shorter stutters where an area starts.", used / 1e9);
 	else if (complete)
 		std::snprintf(note, sizeof note, "In use: %.1f GB in build/cache/bc7. On a hard disk they can freeze cutscenes: turn them off there. Remove them to get the space back.", used / 1e9);
 	else if (room + used < need)
 		std::snprintf(note, sizeof note, "Needs about %.0f GB free on this drive, and it has %.1f GB.", need / 1e9, room / 1e9);
 	else if (used > 0)
-		std::snprintf(note, sizeof note, "Stopped part way, %.1f GB so far of about 16 GB. Continue, or remove them.", used / 1e9);
+		std::snprintf(note, sizeof note, "Stopped part way, %.1f GB so far of about 2.3 GB. Convert starts again, or remove them.", used / 1e9);
 	else
-		std::snprintf(note, sizeof note, "Normally made after a build. Takes about 16 GB of disk (%.0f GB free), 16 minutes on 4 cores, roughly 33 on a Steam Deck. Less CPU work while playing, a sharper picture.", room / 1e9);
+		std::snprintf(note, sizeof note, "Normally made after a build. Takes about 2.3 GB of disk (%.0f GB free) and a few minutes. Less CPU work while playing, shorter stutters where an area starts.", room / 1e9);
 	tex_note = TEXTURES ? note : "";
-	tex_action = !TEXTURES || !built || complete || room + used < need ? "" : used > 0 ? "Continue" : "Convert";
+	tex_action = !TEXTURES || !built || complete || room + used < need ? "" : "Convert";
 	tex_remove = TEXTURES && used > 0;
 	tex_switch = !TEXTURES || !complete ? "" : on ? "Turn off" : "Turn on";
 	for (const char* v : {"tex_note", "tex_action", "tex_remove", "tex_switch"})
@@ -2491,7 +2491,7 @@ void App::tick()
 			if (double(std::filesystem::space(paths.build, ec).available) + folder_bytes(paths.build + "/cache/bc7") >= TEX_NEED)
 				convert_textures();
 			else
-				build_error = "The game is built. Converted textures need about 19.5 GB free on this drive, so it will decode textures as it plays. Free the space, then use Settings.";
+				build_error = "The game is built. Converted textures need about 3 GB free on this drive, so it will decode textures as it plays. Free the space, then use Settings.";
 		}
 	}
 	refresh_build();
@@ -2688,7 +2688,7 @@ int prepare_main(int argc, char** argv)
 		say(.85f, "Converting textures", true);
 		follow([&] {
 			const float f = runner.to_compile > 0 ? float(runner.compiled) / float(runner.to_compile) : 0;
-			say(.85f + .15f * f, "Converting textures, archive " + std::to_string(runner.compiled) + " of " + std::to_string(runner.to_compile));
+			say(.85f + .15f * f, "Converting textures, file " + std::to_string(runner.compiled) + " of " + std::to_string(runner.to_compile));
 		});
 		if (g_prepare_stop)
 			return 1;
