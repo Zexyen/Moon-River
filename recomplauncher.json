@@ -204,6 +204,26 @@
       "defaults": { "volume": "100" }
     },
     {
+      "id": "multiplayer", "label": "Multiplayer", "group": "Display",
+      "help": "Online Tag Climax through Tag Climax > Local Play. Steam uses Steam Lobbies and Valve SDR relay; LAN uses local UDP broadcast.",
+      "choices": [
+        { "label": "Steam", "set": { "multiplayer": "steam" } },
+        { "label": "LAN", "set": { "multiplayer": "lan" } },
+        { "label": "Off", "set": { "multiplayer": "off" } }
+      ],
+      "defaults": { "multiplayer": "steam" }
+    },
+    {
+      "id": "steam_lobby_privacy", "label": "Steam lobby privacy", "group": "Display",
+      "help": "Who can see and join your hosted Steam Tag Climax lobby.",
+      "choices": [
+        { "label": "Friends only", "set": { "steam_lobby_privacy": "friends" } },
+        { "label": "Public", "set": { "steam_lobby_privacy": "public" } },
+        { "label": "Private", "set": { "steam_lobby_privacy": "private" } }
+      ],
+      "defaults": { "steam_lobby_privacy": "friends" }
+    },
+    {
       "id": "graphics_preset", "label": "Graphics preset", "group": "Graphics",
       "help": "Sets internal resolution, shadow resolution, HUD upscaling, ambient occlusion, debanding and model detail together. Each setting can still be changed on its own afterward.",
       "choices": [

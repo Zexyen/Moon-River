@@ -1585,3 +1585,43 @@ static const ImportDef vi_imports[] = {
 void register_display_imports(void) {
     register_imports(vi_imports, (int)(sizeof vi_imports / sizeof vi_imports[0]));
 }
+
+int display_clipboard_set(const char *text) {
+    if (!text) return 0;
+#ifdef _WIN32
+    if (!OpenClipboard(NULL)) return 0;
+    EmptyClipboard();
+    size_t n = strlen(text) + 1;
+    HGLOBAL mem = GlobalAlloc(GMEM_MOVEABLE, n);
+    if (mem) {
+        void *p = GlobalLock(mem);
+        if (p) { memcpy(p, text, n); GlobalUnlock(mem); SetClipboardData(CF_TEXT, mem); }
+    }
+    CloseClipboard();
+    return mem != NULL;
+#else
+    return SDL_SetClipboardText(text) ? 1 : 0;
+#endif
+}
+
+int display_clipboard_get(char *out, size_t cap) {
+    if (!out || !cap) return 0;
+    out[0] = '\0';
+#ifdef _WIN32
+    if (!OpenClipboard(NULL)) return 0;
+    HANDLE h = GetClipboardData(CF_TEXT);
+    int ok = 0;
+    if (h) {
+        const char *p = (const char *)GlobalLock(h);
+        if (p) { snprintf(out, cap, "%s", p); GlobalUnlock(h); ok = out[0] != '\0'; }
+    }
+    CloseClipboard();
+    return ok;
+#else
+    char *t = SDL_GetClipboardText();
+    if (!t) return 0;
+    snprintf(out, cap, "%s", t);
+    SDL_free(t);
+    return out[0] != '\0';
+#endif
+}
