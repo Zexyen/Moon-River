@@ -56,7 +56,7 @@ enum {
 
 /* ---- Lifecycle & configuration (called from boot.c, gfx_options.c, pcmenu.c) ---- */
 void mp_boot_args(int argc, char **argv);      /* inspect +connect_lobby <id> from Steam launch */
-void mp_boot_init(void);                       /* read config at boot; defer Steamworks/LAN until Tag Climax or F1 > Multiplayer unless an invite is queued */
+void mp_boot_init(void);                       /* read config at boot; defer Steamworks/LAN until Tag Climax or joining a lobby unless an invite is queued */
 void mp_init(void);                            /* initialize active transport from graphics.ini / env */
 void mp_shutdown(void);
 void mp_apply_options(void);                   /* live reload when graphics.ini / F1 menu changes */

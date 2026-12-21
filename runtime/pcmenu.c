@@ -67,8 +67,7 @@ void display_mouse_want(int on);
 int display_mouse_wheel_take(void);
 int display_clipboard_set(const char *text);
 int display_clipboard_get(char *out, size_t cap);
-void mp_init(void);                                        /* mp_net.c */
-void mp_apply_options(void);
+void mp_apply_options(void);                               /* mp_net.c */
 void mp_status_text(char *buf, size_t cap);
 int  mp_lobby_code(char *buf, size_t cap);
 int  mp_open_steam_invite(void);
@@ -418,7 +417,7 @@ static void page_go(int page, int focus_page) {
     g_mp_msg[0] = '\0';
     g_kb_col = 0;
     g_scroll = 0;
-    if (page == 3) mp_init();                              /* opening F1 > Multiplayer brings Steamworks / LAN up on demand */
+    /* F1 > Multiplayer stays deferred so switching Multiplayer mode to Off never attaches Steamworks (AppID 480) */
     if (page == 0 && focus_page > 0) {
         g_sec = focus_page == 3 ? 0 : 1;                   /* back from a page: Graphics (Multiplayer) or Controls (Controller/KB), on the row that opened it */
         for (int i = 0; i < NROW; i++) if (k_rows[i].apply == A_PAGE && k_rows[i].slot == focus_page && row_on(i)) { g_sel = i; return; }

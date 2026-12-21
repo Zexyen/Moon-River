@@ -2177,20 +2177,29 @@ static void mp_apply_options_locked(void) {
 
 void mp_apply_options(void) {
     AcquireSRWLockExclusive(&g_mp_init_lock);
-    mp_apply_options_locked();
-    g_mp_inited = 1;
+    if (g_mp_inited) {
+        mp_apply_options_locked();
+    } else {
+        AcquireSRWLockExclusive(&g_mp_lock);
+        mp_read_config();
+        ReleaseSRWLockExclusive(&g_mp_lock);
+    }
     ReleaseSRWLockExclusive(&g_mp_init_lock);
 }
 
 void mp_boot_init(void) {
     AcquireSRWLockExclusive(&g_mp_init_lock);
     if (g_mp_inited) { ReleaseSRWLockExclusive(&g_mp_init_lock); return; }
+    AcquireSRWLockExclusive(&g_mp_lock);
     mp_read_config();
-    if (g_steam_pending_invite_lobby) {
+    int have_invite = g_steam_pending_invite_lobby != 0;
+    int want = g_cfg_mode;
+    ReleaseSRWLockExclusive(&g_mp_lock);
+    if (have_invite) {
         mp_apply_options_locked();
         g_mp_inited = 1;
-    } else if (g_cfg_mode == MP_MODE_STEAM) {
-        printf("mp_net: Steam multiplayer armed (deferred until Tag Climax or F1 > Multiplayer)\n");
+    } else if (want == MP_MODE_STEAM) {
+        printf("mp_net: Steam multiplayer armed (deferred until Tag Climax)\n");
     }
     ReleaseSRWLockExclusive(&g_mp_init_lock);
 }
@@ -2708,7 +2717,6 @@ int mp_lobby_code(char *buf, size_t cap) {
 }
 
 int mp_open_steam_invite(void) {
-    if (!g_mp_inited) mp_init();
     if (g_active_mode != MP_MODE_STEAM || !g_steam.initialized || !g_steam_lobby_id) return 0;
     if (!g_steam.GetFriends || !g_steam.Friends_ActivateGameOverlayInviteDialog) return 0;
     ISteamFriends *f = g_steam.GetFriends();
@@ -2722,9 +2730,12 @@ int mp_join_by_code(const char *code, char *msg_out, size_t msg_cap) {
         if (msg_out) snprintf(msg_out, msg_cap, "Clipboard empty");
         return 0;
     }
-    if (!g_mp_inited) mp_init();
     uint64_t lid = 0;
     if (mp_lobby_code_decode(code, &lid)) {
+        AcquireSRWLockExclusive(&g_mp_lock);
+        int want = g_cfg_mode;
+        ReleaseSRWLockExclusive(&g_mp_lock);
+        if (!g_mp_inited && want == MP_MODE_STEAM) mp_init();
         if (g_active_mode != MP_MODE_STEAM || !g_steam.initialized) {
             if (msg_out) snprintf(msg_out, msg_cap, "Steam not connected");
             return 0;
@@ -2737,8 +2748,18 @@ int mp_join_by_code(const char *code, char *msg_out, size_t msg_cap) {
         if (msg_out) snprintf(msg_out, msg_cap, "Lobby queued! Open Local Play");
         return 1;
     }
-    uint32_t ip = 0; uint16_t port = g_cfg_lan_port;
-    if (g_active_mode == MP_MODE_LAN && mp_parse_host_port(code, &ip, &port)) {
+    AcquireSRWLockExclusive(&g_mp_lock);
+    int want = g_cfg_mode;
+    uint16_t def_port = g_cfg_lan_port;
+    ReleaseSRWLockExclusive(&g_mp_lock);
+    uint32_t ip = 0; uint16_t port = def_port;
+    if ((g_active_mode == MP_MODE_LAN || (!g_mp_inited && want == MP_MODE_LAN)) &&
+        mp_parse_host_port(code, &ip, &port)) {
+        if (!g_mp_inited) mp_init();
+        if (g_active_mode != MP_MODE_LAN) {
+            if (msg_out) snprintf(msg_out, msg_cap, "LAN unavailable");
+            return 0;
+        }
         AcquireSRWLockExclusive(&g_mp_lock);
         snprintf(g_cfg_lan_host, sizeof g_cfg_lan_host, "%s", code);
         ReleaseSRWLockExclusive(&g_mp_lock);
