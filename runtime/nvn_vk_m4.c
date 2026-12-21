@@ -176,6 +176,19 @@ static int vk_earlyz_off(void) {
     if (off < 0) { const char *e = getenv("MR_VK_EARLYZ"); off = e && !atoi(e); }
     return off;
 }
+/* [issue 141] SPIR-V optimizer state (configured in prewarm_start) and static-mesh velocity pass diagnostic switch
+ * (MR_VK_STATIC_VEL=0 zeroes the velocity output of Bayonetta 2's static-environment velocity vertex stage). */
+static long g_spvopt_from = -2;
+static int g_spvopt_hash;
+static int vk_static_vel_off(void) {
+    static int off = -1;
+    if (off < 0) { const char *e = getenv("MR_VK_STATIC_VEL"); off = e && e[0] && !atoi(e); }
+    return off;
+}
+static int ssrc_is_static_vel(const SSrc *o) {
+    return o->stage == 0 && o->code && o->code_len == 3088 &&
+           fnv(0xcbf29ce484222325ULL ^ 0u, o->code, (size_t)o->code_len) == 0x05bb24ac5888fb0fULL;
+}
 static int cs_no_wave(void) {      /* [issue 251] compute stages without basic + arithmetic subgroup ops flush the write mask per lane */
     return D.sg_known && (!(D.sg_stages & VK_SHADER_STAGE_COMPUTE_BIT) ||
            (D.sg_ops & (VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT)) != (VK_SUBGROUP_FEATURE_BASIC_BIT | VK_SUBGROUP_FEATURE_ARITHMETIC_BIT));
@@ -197,6 +210,10 @@ static uint64_t ssrc_hb(const SSrc *o) {
     if (o->hdr) { h = fnv(h, "hdr3", 4); h = fnv(h, &o->hdr, 4); }      /* [moonriver] HDR: another translation per peak / white; without it the hash is the one it always was */
     if (o->stage == 1 && vk_earlyz_off()) h = fnv(h, "ez0", 3);      /* mx_translate: fragment stages without early fragment tests are another translation */
     if (o->stage == 1 && mx_quadtest()) { uint32_t qt = (uint32_t)mx_quadtest(); h = fnv(h, "qt1", 3); h = fnv(h, &qt, 4); }      /* [issue 161] the in-order variant is another translation; without it the hash is the one it always was */
+    if (!mx_float_controls()) h = fnv(h, "fc0", 3);      /* [issue 141] MR_VK_FLOAT_CONTROLS=0 */
+    if (o->stage == 0 && mx_invariant() != 1) { int iv = mx_invariant(); h = fnv(h, "iv", 2); h = fnv(h, &iv, 4); }      /* [issue 141] MR_VK_INVARIANT!=1 */
+    if (g_spvopt_hash) { int64_t so = (int64_t)g_spvopt_from; h = fnv(h, "so1", 3); h = fnv(h, &so, 8); }      /* [issue 141] spirv-opt -O active */
+    if (vk_static_vel_off() && ssrc_is_static_vel(o)) h = fnv(h, "sv0", 3);      /* [issue 141] MR_VK_STATIC_VEL=0 */
     if (o->aa) h = fnv(h, "aa1", 3);      /* issue 51: another translation at a scale; every other stage keeps its hash */
     if (o->nograin) h = fnv(h, "ng1", 3);      /* issue 86: another translation; with the grain on the hash is the one it always was */
     if (vk_lone_lane(o->stage)) h = fnv(h, "ll1", 3);      /* [moonriver] MxIn.lone_lane is another translation; where the GPU has subgroups in the stage the hash is the one it always was */
@@ -230,6 +247,7 @@ static VkShaderModule module_from_glsl(int stage, const char *glsl, const char *
     size_t count = 0;
     VkShaderModule mod = NULL;
     uint64_t h = fnv(0xcbf29ce484222325ULL ^ (uint64_t)stage ^ 0x5601, glsl, strlen(glsl));
+    if (g_spvopt_hash) { int64_t so = (int64_t)g_spvopt_from; h = fnv(h, "so1", 3); h = fnv(h, &so, 8); }
     *spv_hash = h;
     if ((mod = module_from_spv(h)) != NULL) { InterlockedIncrement64(&R.modules); return mod; }
     if (!g_glsl_to_spirv(stage, glsl, &words, &count, log, sizeof log)) { printf("nvn_vk: %s: glslang rejected the translated text: %s\n", what, log); fflush(stdout); return NULL; }
@@ -439,6 +457,21 @@ static void aa_stage_text(char **glsl) {
     free(t); *glsl = o;
     { static int said; if (!said++) { printf("nvn_vk_scale: cutscene edge filter: its 1280x720 steps follow the scaled image (%d constants in the first stage; issue 51)\n", n); fflush(stdout); } }
 }
+/* [issue 141] MR_VK_STATIC_VEL=0: zero the motion-blur velocity output of Bayonetta 2's static-environment velocity vertex
+ * stage (raw hash 05bb24ac5888fb0f) while preserving gl_Position and out_attr0 (alpha-test UVs). */
+static void static_vel_zero_text(char **glsl) {
+    static const char ins[] = "{ out_attr1 = vec4(gl_Position.xy, gl_Position.w, gl_Position.w); out_attr2 = vec4(gl_Position.xy, 0.0, 1.0); }\n";
+    char *t = *glsl, *p = strstr(t, "{ if (true) {  return; } }");
+    if (!p) p = strrchr(t, '}');
+    if (!p) return;
+    size_t head = (size_t)(p - t), tail = strlen(p), ilen = sizeof ins - 1;
+    char *o = malloc(head + ilen + tail + 1);
+    if (!o) return;
+    memcpy(o, t, head); memcpy(o + head, ins, ilen); memcpy(o + head + ilen, p, tail + 1);
+    free(t);
+    *glsl = o;
+    { static int said; if (!said++) { printf("nvn_vk: static velocity pass (vs hash 05bb24ac5888fb0f): velocity zeroed (MR_VK_STATIC_VEL=0, issue 141)\n"); fflush(stdout); } }
+}
 static void vstage_build(VStage *v, const SSrc *src) {
     int s = v->stage, done = 0;
     char path[128];
@@ -478,6 +511,7 @@ static void vstage_build(VStage *v, const SSrc *src) {
             if (src->hdr) hdr_stage_text(&out.glsl, src->hdr);      /* [moonriver] before the grain's text goes */
             if (src->aa) aa_stage_text(&out.glsl);      /* issue 51 */
             if (src->nograin) { char *g = strstr(out.glsl, "(F(c4[13u]))"); if (g) memcpy(g, "(0.0       )", 12); }      /* issue 86, stage_fx */
+            if (vk_static_vel_off() && ssrc_is_static_vel(src)) static_vel_zero_text(&out.glsl);      /* issue 141 */
             if (getenv("MR_VK_GLSLDUMP")) {          /* [Recomps#1] TEST ONLY: MR_VK_GLSLDUMP (nvn_vk_draw.c), named by the variant hash v->h gets below */
                 uint32_t dep = s == 0 ? out.int_dep : 0, ck[4] = { v->key[0] & dep, v->key[1] & dep, v->key[2] & out.tex_units, v->key[3] & out.tex_units };
                 glsl_dump(src->serial, s, fnv(fnv(v->hb, ck, 16), &v->fo, 4), out.glsl);
@@ -2304,6 +2338,41 @@ static void prewarm_start(void) {
     {   HMODULE m = LoadLibraryA("mr_glslang.dll");
         g_glsl_to_spirv = m ? (void *)GetProcAddress(m, "mr_glsl_to_spirv") : NULL; g_spirv_free = m ? (void *)GetProcAddress(m, "mr_spirv_free") : NULL;
         if (!g_glsl_to_spirv || !g_spirv_free) vkd_fail("mr_glslang.dll cannot be loaded (the build puts it beside the program)");
+        int (*has_spvopt)(void) = m ? (void *)GetProcAddress(m, "mr_glsl_has_spvopt") : NULL;
+        void (*set_spvopt)(long) = m ? (void *)GetProcAddress(m, "mr_glsl_set_spvopt") : NULL;
+        int can_opt = has_spvopt ? has_spvopt() :
+#ifdef __APPLE__
+            1;
+#else
+            0;
+#endif
+        const char *soe = getenv("MR_VK_SPVOPT");
+        if (can_opt) {
+            if (soe && soe[0]) {
+                g_spvopt_from = atol(soe) < 0 ? -2 : atol(soe);
+                g_spvopt_hash = g_spvopt_from >= 0;
+                if (set_spvopt) set_spvopt(g_spvopt_from);
+                if (g_spvopt_from >= 0) printf("nvn_vk: SPIR-V optimizer (spirv-opt -O): stages >= %ld words (MR_VK_SPVOPT)\n", g_spvopt_from);
+                else printf("nvn_vk: SPIR-V optimizer (spirv-opt -O): off (MR_VK_SPVOPT)\n");
+            } else if (D.intel_old) {
+                g_spvopt_from = 4096;
+                g_spvopt_hash = 1;
+                if (set_spvopt) set_spvopt(g_spvopt_from); else _putenv_s("MR_VK_SPVOPT", "4096");
+                printf("nvn_vk: SPIR-V optimizer (spirv-opt -O): stages >= %ld words (Intel Windows driver below 101.5000, issue 141; MR_VK_SPVOPT=-1 off)\n", g_spvopt_from);
+            } else {
+#ifdef __APPLE__
+                g_spvopt_from = 32768;
+#else
+                g_spvopt_from = -2;
+#endif
+                g_spvopt_hash = 0;
+            }
+        } else if (soe && soe[0]) {
+            printf("nvn_vk: MR_VK_SPVOPT=%s requested, but mr_glslang.dll was built without SPIRV-Tools\n", soe);
+        }
+        if (!mx_float_controls()) printf("nvn_vk: SPV_KHR_float_controls (SignedZeroInfNanPreserve): off (MR_VK_FLOAT_CONTROLS=0)\n");
+        if (mx_invariant() != 1) printf("nvn_vk: invariant gl_Position: %s (MR_VK_INVARIANT=%d)\n", mx_invariant() ? "invariant + precise" : "off", mx_invariant());
+        if (vk_static_vel_off()) printf("nvn_vk: static velocity pass (vs hash 05bb24ac5888fb0f): zeroed (MR_VK_STATIC_VEL=0, issue 141)\n");
     }
     {   /* the driver's pipeline cache, ours on disk: keyed by translator version, GPU and driver version (the driver checks its own header too) */
         VkPipelineCacheCreateInfo ci = {VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -3356,9 +3425,12 @@ static void prep_start(void) {
      * library then misses in the driver's cache, and without a new marker name the old marker would suppress the preparation.
      * Version 1 keeps the marker name of sessions 10-13 (no "_k" part), so a PC prepared before today is not prepared again. */
 #define VK_KEYS_VERSION 1
-    char kv[16] = "";
+    char kv[64] = "";
     if (VK_KEYS_VERSION > 1) snprintf(kv, sizeof kv, "_k%d", VK_KEYS_VERSION);
     if (mx_quadtest()) snprintf(kv + strlen(kv), sizeof kv - strlen(kv), "_q%d", mx_quadtest());      /* [issue 161] other fragment stages: prepared again */
+    if (g_spvopt_hash) snprintf(kv + strlen(kv), sizeof kv - strlen(kv), "_so%ld", g_spvopt_from);      /* [issue 141] spirv-opt active: prepared separately */
+    if (!mx_float_controls()) snprintf(kv + strlen(kv), sizeof kv - strlen(kv), "_fc0");
+    if (mx_invariant() != 1) snprintf(kv + strlen(kv), sizeof kv - strlen(kv), "_iv%d", mx_invariant());
     snprintf(g_prep_marker, sizeof g_prep_marker, "%s/prepared_v%u_%s%s_s%d_%s_%04x_%04x_%08x.txt", vkc_dir(), MX_VK_VERSION, noearly_ahead() ? "int2ne" : "int2", kv, RS_ON ? 4 : 0 /* s4: issue 126, "rs3" (the dither's fetch in mx_tf); s1: v0.5.1 and v0.5.2 prepared the unscaled fragment stages; s2: their scaled stages were "rs1", these are "rs2" (mx_fcs_y): those players prepare once more */, D.has_gpl && gpl_sep() ? "lib" : "nolib" /* a pass without libraries (MR_VK_PREP=1, run s10n0) must not make a later run with libraries skip theirs */, (unsigned)V.props.vendorID, (unsigned)V.props.deviceID, (unsigned)V.props.driverVersion);
     if (on && GetFileAttributesA(g_prep_marker) != INVALID_FILE_ATTRIBUTES && !(e && atoi(e) == 2)) {
         printf("nvn_vk_prep: every container of the game's data was prepared for this GPU and driver by an earlier run (%s): only the %d container(s) kept in memory are made again, from their records (MR_VK_PREP=2 does everything again)\n", g_prep_marker, g_prep_keep > 0 ? g_prep_keep : 0);

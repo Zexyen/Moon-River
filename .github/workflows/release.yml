@@ -54,6 +54,7 @@ env:
   LLVM_VERSION: 23.1.4
   LLVM_MINGW_TAG: '20260922'
   VULKAN_HEADERS_TAG: vulkan-sdk-1.4.341.0
+  SPIRV_TOOLS_TAG: vulkan-sdk-1.4.341.0
   FREETYPE_TAG: VER-2-13-3
   APPIMAGETOOL_TAG: '1.9.1'
   APPIMAGE_RUNTIME_TAG: '20251108'
@@ -367,6 +368,29 @@ jobs:
           cmake --install "$RUNNER_TEMP/glslang-build"
           cp "$RUNNER_TEMP/glslang-src/LICENSE.txt" "$RUNNER_TEMP/glslang/"
 
+      # SPIRV-Tools optimizer for mr_glslang.dll (static, issue #141: old Intel Windows IGC miscompilation on unoptimized SPIR-V)
+      - name: SPIRV-Tools cache
+        id: spirv-tools
+        uses: actions/cache@v4
+        with:
+          path: ${{ runner.temp }}/spirv-tools
+          key: spirv-tools-${{ env.SPIRV_TOOLS_TAG }}-llvm-mingw-${{ env.LLVM_MINGW_TAG }}-1
+      - name: SPIRV-Tools
+        if: steps.spirv-tools.outputs.cache-hit != 'true'
+        run: |
+          git clone --depth 1 --branch "$SPIRV_TOOLS_TAG" https://github.com/KhronosGroup/SPIRV-Headers.git "$RUNNER_TEMP/spirv-headers"
+          git clone --depth 1 --branch "$SPIRV_TOOLS_TAG" https://github.com/KhronosGroup/SPIRV-Tools.git "$RUNNER_TEMP/spirv-tools-src"
+          cmake -S "$RUNNER_TEMP/spirv-tools-src" -B "$RUNNER_TEMP/spirv-tools-build" -G Ninja -DCMAKE_TOOLCHAIN_FILE="$RUNNER_TEMP/mingw.cmake" \
+            -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX="$RUNNER_TEMP/spirv-tools" -DCMAKE_INSTALL_LIBDIR=lib \
+            -DBUILD_SHARED_LIBS=OFF -DSPIRV_TOOLS_BUILD_STATIC=ON -DSPIRV_SKIP_TESTS=ON -DSPIRV_SKIP_EXECUTABLES=ON \
+            -DSPIRV_WERROR=OFF -DSPIRV-Headers_SOURCE_DIR="$RUNNER_TEMP/spirv-headers"
+          cmake --build "$RUNNER_TEMP/spirv-tools-build" --target SPIRV-Tools-static SPIRV-Tools-opt
+          mkdir -p "$RUNNER_TEMP/spirv-tools/lib"
+          cp -a "$RUNNER_TEMP/spirv-tools-src/include" "$RUNNER_TEMP/spirv-tools/"
+          cp "$RUNNER_TEMP/spirv-tools-build/source"/libSPIRV-Tools*.a "$RUNNER_TEMP/spirv-tools-build/source/opt"/libSPIRV-Tools-opt.a "$RUNNER_TEMP/spirv-tools/lib/"
+          ls -la "$RUNNER_TEMP/spirv-tools/lib"
+          cp "$RUNNER_TEMP/spirv-tools-src/LICENSE" "$RUNNER_TEMP/spirv-tools/"
+
       # FreeType for the launcher's text (RmlUi), static, nothing optional
       - name: FreeType cache
         id: freetype
@@ -443,9 +467,9 @@ jobs:
           mkdir -p prebuilt
           cp "$RUNNER_TEMP"/ffmpeg/bin/*.dll prebuilt/
           export LLVM_ROOT="$RUNNER_TEMP/llvm-mingw"
-          export CPATH="$RUNNER_TEMP/sdl3/include:$RUNNER_TEMP/ffmpeg/include:$RUNNER_TEMP/vulkan-headers/include:$RUNNER_TEMP/glslang/include"
+          export CPATH="$RUNNER_TEMP/sdl3/include:$RUNNER_TEMP/ffmpeg/include:$RUNNER_TEMP/vulkan-headers/include:$RUNNER_TEMP/glslang/include:$RUNNER_TEMP/spirv-tools/include"
           export LIBRARY_PATH="$RUNNER_TEMP/sdl3/lib:$RUNNER_TEMP/ffmpeg/lib"
-          export MRBUILD_GLSLANG_LIBS="$(echo "$RUNNER_TEMP"/glslang/lib/*.a) -static -lc++"
+          export MRBUILD_GLSLANG_LIBS="-DMR_HAVE_SPVOPT -Wl,--start-group $(echo "$RUNNER_TEMP"/glslang/lib/*.a) $(echo "$RUNNER_TEMP"/spirv-tools/lib/*.a) -Wl,--end-group -static -lc++"
           tools/mrbuild/target/release/mrbuild runtime --out prebuilt --target windows
           llvm-strip prebuilt/mr_glslang.dll
           llvm-readobj --coff-imports prebuilt/moon-river-game.exe | grep 'Name:' | sort -u
@@ -467,6 +491,7 @@ jobs:
           cp -a "$RUNNER_TEMP/llvm-win" "$p/deps/llvm"
           cp "$RUNNER_TEMP/sdl3/LICENSE.txt" "$p/licenses/SDL3.txt"
           cp "$RUNNER_TEMP/glslang/LICENSE.txt" "$p/licenses/glslang.txt"
+          cp "$RUNNER_TEMP/spirv-tools/LICENSE" "$p/licenses/SPIRV-Tools.txt"
           cp "$RUNNER_TEMP/ffmpeg/COPYING.LGPLv2.1" "$p/licenses/FFmpeg-LGPL-2.1.txt"
           cp "$RUNNER_TEMP/llvm-win/LICENSE.TXT" "$p/licenses/LLVM.txt"
           cp "$RUNNER_TEMP/freetype/FTL.TXT" "$p/licenses/FreeType-FTL.txt"

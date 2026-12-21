@@ -7,6 +7,7 @@
  * stage: 0 vertex, 1 fragment, 5 compute (the MX_* numbers of mx_translate.h).
  * Returns 1 and a malloc'ed word array (free it with mr_spirv_free), or 0 with the compiler's messages in log.
  * Thread-safe: glslang's process initialisation is done once, shaders and programs are per call. */
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -14,14 +15,40 @@
 #include <windows.h>
 #include <glslang/Include/glslang_c_interface.h>
 #include <glslang/Public/resource_limits_c.h>
-#ifdef __APPLE__
+#if defined(__APPLE__) || defined(MR_HAVE_SPVOPT)
 #include <spirv-tools/libspirv.h>
 #endif
 
 static INIT_ONCE g_once = INIT_ONCE_STATIC_INIT;
-static BOOL CALLBACK init_once(PINIT_ONCE once, PVOID arg, PVOID *ctx) { (void)once; (void)arg; (void)ctx; return glslang_initialize_process() != 0; }
+static long g_opt_from = -1;                       /* MR_VK_SPVOPT=<words>: modules of that many words or more (0 = every one, -1 = none) */
+static BOOL CALLBACK init_once(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
+    (void)once; (void)arg; (void)ctx;
+#if defined(__APPLE__) || defined(MR_HAVE_SPVOPT)
+    if (g_opt_from == -1) {
+        const char *e = getenv("MR_VK_SPVOPT");
+#ifdef __APPLE__
+        g_opt_from = e && e[0] ? (atol(e) < 0 ? -2 : atol(e)) : 32768;
+#else
+        g_opt_from = e && e[0] ? (atol(e) < 0 ? -2 : atol(e)) : -2;
+#endif
+    }
+#endif
+    return glslang_initialize_process() != 0;
+}
 
 __declspec(dllexport) void mr_spirv_free(uint32_t *words) { free(words); }
+
+__declspec(dllexport) int mr_glsl_has_spvopt(void) {
+#if defined(__APPLE__) || defined(MR_HAVE_SPVOPT)
+    return 1;
+#else
+    return 0;
+#endif
+}
+
+__declspec(dllexport) void mr_glsl_set_spvopt(long min_words) {
+    g_opt_from = min_words < 0 ? -2 : min_words;
+}
 
 __declspec(dllexport) int mr_glsl_to_spirv(int stage, const char *src, uint32_t **words, size_t *count, char *log, size_t log_size) {
     glslang_input_t in;
@@ -64,17 +91,14 @@ __declspec(dllexport) int mr_glsl_to_spirv(int stage, const char *src, uint32_t 
             *words = malloc(n * sizeof(uint32_t));
             if (*words) { glslang_program_SPIRV_get(pr, *words); *count = n; ok = 1; }
         }
-#ifdef __APPLE__
-        static long opt_from = -1;                 /* MR_VK_SPVOPT=<words>: modules of that many words or more (0 = every one, -1 = none) */
-        if (opt_from == -1) { const char *e = getenv("MR_VK_SPVOPT"); opt_from = e ? (atol(e) < 0 ? -2 : atol(e)) : 32768; }
-        if (ok && opt_from >= 0 && *count >= (size_t)opt_from) {
-            /* [moonriver] macOS: the large modules (128 KB and more: optimizing all 8,000 doubled the first-run
-             * preparation) go through SPIRV-Tools' optimizer (its performance passes, as `spirv-opt -O`). The translator
-             * keeps every register in a variable; MoltenVK turns the module into Metal source as it stands, and Apple's
-             * Metal compiler gave up on the largest fragment stages (535 KB of SPIR-V became 734,000 lines: "Shader
-             * library compile failed", XPC_ERROR_CONNECTION_INTERRUPTED): the lighting pass was refused and the world
-             * stayed black. With the variables turned into values the same stage is 38,000 lines and compiles in under a
-             * second (Witch Time's docs/STATUS.md, "macOS"). A module the optimizer cannot take stays as it was. */
+#if defined(__APPLE__) || defined(MR_HAVE_SPVOPT)
+        if (ok && g_opt_from >= 0 && *count >= (size_t)g_opt_from) {
+            /* [moonriver] macOS & old Intel Windows (issue 141): the large modules go through SPIRV-Tools' optimizer
+             * (its performance passes, as `spirv-opt -O`). The translator keeps every register in a variable; MoltenVK
+             * turns the module into Metal source as it stands, and Apple's Metal compiler gave up on the largest
+             * fragment stages (535 KB of SPIR-V became 734,000 lines: "Shader library compile failed"). Turning the
+             * variables into SSA values shrinks modules 3-10x and avoids driver compiler bugs on unoptimized alloca
+             * SPIR-V. A module the optimizer cannot take stays as it was. */
             spv_optimizer_t *opt = spvOptimizerCreate(SPV_ENV_VULKAN_1_3);
             spv_optimizer_options oo = spvOptimizerOptionsCreate();
             spv_binary out = NULL;
