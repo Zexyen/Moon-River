@@ -58,6 +58,9 @@ int nnpad_mash_assist_set(const char *val) { g_mash = !strcmp(val, "on"); return
 static const char *g_deadzone = "0.10";
 const char *nnpad_deadzone_setting(void) { return g_deadzone; }
 int nnpad_deadzone_set(const char *val) { g_deadzone = val; return 1; }
+static const char *g_rumble = "1.00";
+const char *nnpad_rumble_setting(void) { return g_rumble; }
+int nnpad_rumble_set(const char *val) { g_rumble = val; return 1; }
 int nnpad_button_prompts(void) { return 3; }
 int nnpad_prompts_by_letter(void) { return 1; }
 static unsigned char g_bind[16];
@@ -319,6 +322,10 @@ int main(int argc, char **argv) {
         assert(dz >= 0 && row_on(dz) && row_count(dz) == 11 && !strcmp(k_rows[dz].val[g_cur[dz]], "0.10"));
         change(dz, 1, 0); assert(!strcmp(g_deadzone, "0.15") && !row_restart(dz));
         set_value(dz, 2); assert(!strcmp(g_deadzone, "0.10"));
+        int rs = row_of("rumble_strength");                /* controllers.ini's [general] rumble_strength, Off .. 100 % */
+        assert(rs >= 0 && row_on(rs) && row_count(rs) == 5 && !strcmp(k_rows[rs].val[g_cur[rs]], "1.00"));
+        change(rs, -1, 0); assert(!strcmp(g_rumble, "0.75") && !row_restart(rs));
+        set_value(rs, 4); assert(!strcmp(g_rumble, "1.00"));
         panel(dir, "pcmenu_tab_controls_1280x720", 1280, 720);
         row_h0 = g_row_h;
         assert(g_scroll == 0 && !g_bar_n);

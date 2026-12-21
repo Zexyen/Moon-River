@@ -1097,6 +1097,29 @@ int nnpad_deadzone_set(const char *val) {
     unlock();
     return ok;
 }
+/* [moonriver] rumble_strength ([general]), the same way; "0.00" also stands for rumble = off, and a [device] value still wins for its pad */
+const char *nnpad_rumble_setting(void) {
+    static char buf[16];
+    lock();
+    if (!g_cfg.path[0]) cfg_load(1);
+    float s = g_cfg.def.rumble ? g_cfg.def.rstr : 0.0f;
+    if (fabsf(s * 100.0f - roundf(s * 100.0f)) < 1e-3f) snprintf(buf, sizeof buf, "%.2f", s);
+    else snprintf(buf, sizeof buf, "%.4g", (double)s);
+    unlock();
+    return buf;
+}
+int nnpad_rumble_set(const char *val) {
+    if (!val || !val[0]) return 0;
+    char *e = NULL;
+    float s = strtof(val, &e);
+    if (e == val || *e || !isfinite(s) || s < 0.0f || s > 2.0f) return 0;
+    lock();
+    int ok = cfg_key_set("rumble_strength", val);
+    if (ok && s > 0.0f && !g_cfg.def.rumble) ok = cfg_key_set("rumble", "on");      /* a strength above 0 picked in the panel turns a rumble = off back on */
+    if (ok) { g_cfg.def.rstr = s; if (s > 0.0f) g_cfg.def.rumble = 1; }
+    unlock();
+    return ok;
+}
 static volatile int g_prompts_kb;                    /* the last device player 1 used was the keyboard */
 void nnpad_prompts_used(int keyboard) { g_prompts_kb = keyboard; }
 /* [moonriver] mash_assist (issue #140), the same way */
@@ -1626,6 +1649,19 @@ int nnpad_selftest(const NnHidHooks *h) {
         check(g_vj[0].calls > 0 && near_(g_vj[0].lo, 32767, 2) && near_(g_vj[0].hi, 16383, 2), "rumble: the game's low band 0.5 / high band 0.25 reach the pad as 32767 / 16383");
         h->vibrate(0, 0, 0);
         check(g_vj[0].lo == 0 && g_vj[0].hi == 0, "rumble stop reaches the pad");
+        {   /* [moonriver] the panel's Rumble strength: checks the range, scales the motors live, 0 = still, and a value above 0 undoes rumble = off */
+            int rs_ok = !strcmp(nnpad_rumble_setting(), "1.00") && !nnpad_rumble_set("-0.5") && !nnpad_rumble_set("2.5") && !nnpad_rumble_set("abc");
+            rs_ok = rs_ok && nnpad_rumble_set("0.50"); Sleep(60); h->vibrate(0, 0.5f, 0.25f);
+            rs_ok = rs_ok && near_(g_vj[0].lo, 16383, 2) && near_(g_vj[0].hi, 8191, 2);
+            h->vibrate(0, 0, 0);
+            rs_ok = rs_ok && nnpad_rumble_set("0.00"); Sleep(60); h->vibrate(0, 0.5f, 0.25f);
+            rs_ok = rs_ok && g_vj[0].lo == 0 && g_vj[0].hi == 0;
+            lock(); g_cfg.def.rumble = 0; unlock();
+            rs_ok = rs_ok && !strcmp(nnpad_rumble_setting(), "0.00") && nnpad_rumble_set("1.00") && !strcmp(nnpad_rumble_setting(), "1.00");
+            { size_t n = 0; char *t = read_file(g_cfg.path, &n); rs_ok = rs_ok && t && strstr(t, "rumble_strength = 1.00") && strstr(t, "rumble = on"); free(t); }
+            h->vibrate(0, 0, 0);
+            check(rs_ok, "rumble strength setting checks the range, scales both motors and writes [general]");
+        }
         {   /* a small ramp-in starts the motors, the big jump right after is held, then goes out at RUMBLE_SURGE_MS, not 40 ms */
             int c0 = g_vj[0].calls;
             h->vibrate(0, 0.02f, 0.0f);
