@@ -390,9 +390,12 @@ static int fsr_setup(void) {                       /* render thread, once: sampl
 }
 
 static int fsr_mv_on(void); static void fsr_mv_dump(Tex *depth, VTex *vd, int w, int h);      /* motion vectors, step 3 (below) */
+/* FI_OUT (and FI_SHARP, FI_LVL) in RGBA16F, blitted into the scene: a scene format without storage, or 16-bit UNORM (issue #74,
+ * color_depth = 16: AMD's interface, which FSR 4 writes FI_OUT through, has no name for it) */
+static int fsr_out_float(VkFormat col) { return !fmt_supported(col, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) || col == VK_FORMAT_R16G16B16A16_UNORM; }
 static void fsr_resize(int w, int h, int uw, int uh, VkFormat col) {      /* the scene's and the output's sizes: every resource made again, history reset */
     LONG64 t0 = tk(); int made = 0, lut_new = 0;
-    F.blit =!fmt_supported(col, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT);
+    F.blit = fsr_out_float(col);
     for (int i = 0; i < FI_N; i++) {
         int s = k_fi[i].size, lvl = s == 5 && (F.luw != uw || F.luh != uh), iw = s == 0 ? w : s == 4 ? uw : s == 1 ? w / 2 : s == 3 ? 128 : lvl ? F.luw : 1, ih = s == 0 ? h : s == 4 ? uh : s == 1 ? h / 2 : lvl ? F.luh : 1, lv = 1;
         if (i == FI_SPD) { int m = iw > ih ? iw : ih; while (m > 1) { m >>= 1; lv++; } }      /* AMD: the whole chain */
@@ -521,7 +524,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
          * (FI_LVL, one linear step), so what reads it sees the size it always had. MR_FSR_FIXOUT=0: the output follows. */
         static int fix = -1;
         if (fix < 0) { const char *e = getenv("MR_FSR_FIXOUT"); fix = e ? atoi(e) : 1; }
-        VkFormat of = fmt_supported(vc->fmt, VK_FORMAT_FEATURE_STORAGE_IMAGE_BIT) ? vc->fmt : VK_FORMAT_R16G16B16A16_SFLOAT;      /* FI_OUT's (fsr_resize) */
+        VkFormat of = fsr_out_float(vc->fmt) ? VK_FORMAT_R16G16B16A16_SFLOAT : vc->fmt;      /* FI_OUT's (fsr_resize) */
         float s = rs_scale();
         int d = uw * F.oh - uh * F.ow;
         if (!F.ow || s != F.oscale || (d < 0 ? -d : d) * 20 > uw * F.oh || uw > F.ow || uh > F.oh) { F.ow = uw; F.oh = uh; F.oscale = s; }
@@ -642,8 +645,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     fsr_dispatch(P_MV, src_x, src_y);
     if (!reset) fsr_mv_dump(depth, vd, w, h);      /* motion vectors, step 3: the objects' own over the camera's (fsr_mv_pass) */
     fg_scene(vd, w, h, reset);                      /* [moonriver] issue 119: frame generation takes this frame's depth and vectors (nvn_vk_fg.c) */
-    if (g_rs_mode >= 6 && vc->gfmt) { static int said; if (!said++) { printf("nvn_vk_fsr: color_depth = 16: DLSS, FSR 4 and XeSS take 8 bits here; FSR 3.1 runs (restart with the upscaler chosen to keep 8 bits)\n"); fflush(stdout); } }      /* issue #74 (rt16_on) */
-    if (g_rs_mode < 6 || vc->gfmt || !(g_rs_mode < 11 ? dlss_run(vc, vd, w, h, uw, uh, reset) : g_rs_mode < 16 ? fsr4_run(vc, vd, w, h, uw, uh, reset) : xess_run(vc, vd, w, h, uw, uh, reset))) {      /* [moonriver] issue 190: DLSS, FSR 4 or XeSS writes FI_OUT from the same inputs (nvn_vk_dlss.c, nvn_vk_fsr4.c, nvn_vk_xess.c) */
+    if (g_rs_mode < 6 || !(g_rs_mode < 11 ? dlss_run(vc, vd, w, h, uw, uh, reset) : g_rs_mode < 16 ? fsr4_run(vc, vd, w, h, uw, uh, reset) : xess_run(vc, vd, w, h, uw, uh, reset))) {      /* [moonriver] issue 190: DLSS, FSR 4 or XeSS writes FI_OUT from the same inputs (nvn_vk_dlss.c, nvn_vk_fsr4.c, nvn_vk_xess.c) */
     fsr_dispatch(P_PREP, src_x, src_y);
     fsr_dispatch(P_LUMA, spd_x, spd_y);
     fsr_dispatch(P_SCPYR, spd_x, spd_y);
@@ -696,7 +698,7 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
         vkCmdCopyImage(R.cmd, fo->img, VK_IMAGE_LAYOUT_GENERAL, vc->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &c);
     }
     game_fsr_w = w; game_fsr_h = h;
-    if (F.runs++ == 0) printf("nvn_vk_fsr: first run at %dx%d to %dx%d (%d jitter phases) before a %s, %s colour, jitter %.3f, %.3f px\n", w, h, uw, uh, game_fsr_phases, fx ? "draw into the window texture" : "draw that reads the scene", g_fsr_ldr ? "RGBA8" : "HDR",
+    if (F.runs++ == 0) printf("nvn_vk_fsr: first run at %dx%d to %dx%d (%d jitter phases) before a %s, %s colour, jitter %.3f, %.3f px\n", w, h, uw, uh, game_fsr_phases, fx ? "draw into the window texture" : "draw that reads the scene", g_fsr_ldr ? (vc->gfmt ? "16-bit UNORM" : "RGBA8") : "HDR",
                               (double)F.k.jitterOffset[0], (double)F.k.jitterOffset[1]);
     else if (F.runs % 1800 == 0) printf("nvn_vk_fsr: %lld runs, %lld history resets (%lld new images, %lld after a frame without a run, %lld camera cuts guessed; up to %d cameras in a frame), %lld tonemaps without FSR, %lld scene frames without a draw that read the scene, jitter %.3f, %.3f px\n", (long long)F.runs, (long long)F.resets, (long long)F.why[0], (long long)F.why[1], (long long)F.why[2], F.ncam_max, (long long)F.missed, (long long)F.skipped, (double)F.k.jitterOffset[0], (double)F.k.jitterOffset[1]);
 }

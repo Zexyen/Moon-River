@@ -173,7 +173,7 @@ static const char *const k_default_ini =
 "; color_depth = 8 | 16      (Vulkan)\r\n"
 ";   16: the game's scene, its glows and the window picture are drawn with 16 bits a colour instead of 8, so fog, glows and\r\n"
 ";   dark skies keep their fine steps; the picture is dithered once at the present (10 bits in HDR10). Costs some GPU time and\r\n"
-";   memory. DLSS, FSR 4, XeSS and frame generation take 8 bits: with one of them on at the start it stays 8.\r\n"
+";   memory. Works with every upscaler and frame generation.\r\n"
 ";   8: as the game draws it. Applies at the next start.\r\n"
 "color_depth = 8\r\n"
 "\r\n"
