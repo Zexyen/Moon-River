@@ -89,6 +89,11 @@ fn body_of(line: &str) -> Option<&str> {
     Some(&rest[colon + 2..])
 }
 
+/// The lifter's statement for a nop instruction (`L_<addr>: ;`).
+fn is_nop(line: &str) -> bool {
+    body_of(line).map(str::trim) == Some(";")
+}
+
 fn parse_u32_prefix(s: &str) -> Option<(u32, &str)> {
     let n = s.bytes().take_while(|b| b.is_ascii_digit()).count();
     if n == 0 {
@@ -1035,6 +1040,11 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             .ok_or_else(|| format!("post_lift: {} not found in f_{} ({})", lab, fn_hex, fname))?;
         let key = u64::from_str_radix(lab.strip_prefix("L_").unwrap_or(lab), 16)
             .map_err(|_| format!("post_lift: bad label {}", lab))?;
+        // issue #146: a code mod (a cheat) that turns the site into a nop has taken the counter out: nothing to scale
+        if is_nop(&ls[i]) {
+            log(format!("bayonetta2 post_lift: fps site {} is a nop (a mod patched it): left as it is", lab));
+            continue;
+        }
         match kind {
             "int" => patch_int(ls, lo, i, key)?,
             "f1" => patch_f1(ls, lo, hi, i, key, false, None, false)?,
@@ -1897,6 +1907,7 @@ mod tests {
             "L_7100d91ec0: {  uint64_t a = c->x[9] + 0ULL; wrv(a, &c->v[1], 4);  }",
             "}",
         ].into_iter().map(String::from).collect();
+        assert!(is_nop("L_7100d91ec0: ;") && !is_nop(&drain[5])); // issue #146: the store, as a mod's nop
         patch_fs(&mut drain, 0, 6, 5, 0x7100d91ec0, false, None, None).unwrap();
         assert!(drain[4].contains("fnan32(c->v[1].f[0] + (c->v[0].f[0] * recomps_fps_fs(c, 0x7100d91ec0ULL, c->x[9] + 0ULL)))"));
 
