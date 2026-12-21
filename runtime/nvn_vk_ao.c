@@ -27,7 +27,7 @@
  * _radius (graphics.ini, F1) scale it live. Thickness 3 (gen): no dark halo on the ground or a wall behind a character.
  * MR_AO = 0 | 1 | show (the AO term as the picture) | alt (on and off every 30 frames, an A/B in one run) wins over the option. */
 
-static struct { int ok; VkDescriptorSetLayout dl[3]; VkPipelineLayout pl[3]; VkPipeline pipe[3]; FImg img, img2; LONG64 runs, skipped; } A;      /* ok: 0 not made, 1 ready, -1 failed */
+static struct { int ok; VkFormat scene_fmt; VkDescriptorSetLayout dl[3]; VkPipelineLayout pl[3]; VkPipeline pipe[3]; FImg img, img2; LONG64 runs, skipped; } A;      /* ok: 0 not made, 1 ready, -1 failed */
 
 static int ao_want(void) {                         /* 0 off, 1 on, 2 the AO term as the picture */
     static int env = -2;
@@ -157,7 +157,9 @@ static int ao_setup(void) {
     if (!D.has_push) { printf("nvn_vk_ao: ambient occlusion is off: the device has no VK_KHR_push_descriptor\n"); return 0; }
     static const VkDescriptorType k[3][3] = {{VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}, {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE},
                                              {VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE}};
-    const char *src[3] = {k_ao_gen, k_ao_blur, k_ao_apply}, *name[3] = {"ambient occlusion", "ambient occlusion: blur", "ambient occlusion: apply"};
+    static char apply16[sizeof k_ao_apply + 1];      /* issue #74: the scene in 16 bits (color_depth = 16): rgba16 */
+    if (A.scene_fmt == VK_FORMAT_R16G16B16A16_UNORM && !apply16[0]) { const char *q = strstr(k_ao_apply, "rgba8)"); size_t n = (size_t)(q - k_ao_apply); memcpy(apply16, k_ao_apply, n); snprintf(apply16 + n, sizeof apply16 - n, "rgba16)%s", q + 6); }
+    const char *src[3] = {k_ao_gen, k_ao_blur, A.scene_fmt == VK_FORMAT_R16G16B16A16_UNORM ? apply16 : k_ao_apply}, *name[3] = {"ambient occlusion", "ambient occlusion: blur", "ambient occlusion: apply"};
     for (int p = 0; p < 3; p++) {
         int nb = p ? 3 : 2;
         VkDescriptorSetLayoutBinding lb[3];
@@ -204,11 +206,11 @@ static void ao_run(Tex *col, Tex *depth, int mode) {
     if (q[26] > -0.5f || q[27] >= 0.0f || q[16] == 0.0f || q[21] == 0.0f) { A.skipped++; return; }      /* not the perspective projection this is made for */
     VTex *vc = vt_get(col), *vd = vt_get(depth);
     int w = vc->w, h = vc->h;
-    if (vc->fmt != VK_FORMAT_R8G8B8A8_UNORM || !(vc->storage & 1) || vc->samples != 1 || vd->samples != 1 || vd->w != w || vd->h != h || !(vd->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
+    if ((vc->fmt != VK_FORMAT_R8G8B8A8_UNORM && vc->gfmt != VK_FORMAT_R8G8B8A8_UNORM) || (vc->fmt != A.scene_fmt && A.ok > 0) || (vc->fmt == VK_FORMAT_R16G16B16A16_UNORM && !D.f2.features.shaderStorageImageExtendedFormats) || !(vc->storage & 1) || vc->samples != 1 || vd->samples != 1 || vd->w != w || vd->h != h || !(vd->aspect & VK_IMAGE_ASPECT_DEPTH_BIT)) {
         static int said; if (!said++) printf("nvn_vk_ao: the scene (%dx%d, format %d, storage %d; depth %dx%d) is not one AO can draw on: skipped\n", w, h, (int)vc->fmt, vc->storage, vd->w, vd->h);
         A.skipped++; return;
     }
-    if (A.ok == 0) A.ok = ao_setup() ? 1 : -1;
+    if (A.ok == 0) { A.scene_fmt = vc->fmt; A.ok = ao_setup() ? 1 : -1; }      /* (the apply pass's image format is the scene's: issue #74) */
     if (A.ok < 0) return;
     int div = (h + 1079) / 1080; if (div < 2) div = 2;      /* the AO image: at most 1080 lines */
     int hw = (w + div - 1) / div, hh = (h + div - 1) / div;

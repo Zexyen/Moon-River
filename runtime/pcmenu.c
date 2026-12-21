@@ -154,6 +154,8 @@ static const Row k_rows[] = {
      {"on", "off"}, {"On", "Off"}, 0},
     {"deband", "Debanding", "Smooths the blocky color bands of dark skies, fog and glows. Edges and texture are kept. Off shows the picture exactly as the game draws it. Applies live.", "MR_DEBAND", "on", A_LIVE, 0,
      {"on", "off"}, {"On", "Off"}, 0},
+    {"color_depth", "Color depth", "16-bit: the scene, its glows and the window picture keep 16 bits a colour instead of 8, so fog, glows and dark skies keep their fine steps (dithered once at the end). Costs some GPU time and memory. Stays 8-bit with DLSS, FSR 4, XeSS or frame generation. Applies at the next start.", "MR_COLOR_DEPTH", "8", A_RESTART, 0,
+     {"8", "16"}, {"8-bit (Game)", "16-bit"}, 0},
     {"ambient_occlusion", "Ambient occlusion", "Soft shadows where surfaces meet: corners, creases and the ground under characters, worked out from the scene's depth (the game has none of its own). Costs some GPU time. Applies live.", "MR_AO", "off", A_LIVE, 0,
      {"off", "on"}, {"Off", "On"}, 0},
     {"ambient_occlusion_strength", "Ambient occlusion: strength", "How dark the ambient occlusion gets. 100 % is the full effect; lower is subtler. Applies live.", NULL, "75", A_LIVE, 0,

@@ -170,6 +170,13 @@ static const char *const k_default_ini =
 ";   off: the picture exactly as the game draws it. Applies while the game runs.\r\n"
 "deband = on\r\n"
 "\r\n"
+"; color_depth = 8 | 16      (Vulkan)\r\n"
+";   16: the game's scene, its glows and the window picture are drawn with 16 bits a colour instead of 8, so fog, glows and\r\n"
+";   dark skies keep their fine steps; the picture is dithered once at the present (10 bits in HDR10). Costs some GPU time and\r\n"
+";   memory. DLSS, FSR 4, XeSS and frame generation take 8 bits: with one of them on at the start it stays 8.\r\n"
+";   8: as the game draws it. Applies at the next start.\r\n"
+"color_depth = 8\r\n"
+"\r\n"
 "; ambient_occlusion = off | on      (Vulkan)\r\n"
 ";   on: soft shadows where surfaces meet (corners, the ground under characters), worked out from the scene's depth;\r\n"
 ";   the game has none of its own. Costs some GPU time. off: the picture as the game draws it. Applies while the game runs.\r\n"
@@ -422,6 +429,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         else if (!_stricmp(key, "model_lod")) o->model_lod_high = !_stricmp(val, "highest");      /* [moonriver] issue 86 */
         else if (!_stricmp(key, "film_grain")) o->no_film_grain = !_stricmp(val, "off");      /* [moonriver] issue 86 */
         else if (!_stricmp(key, "deband")) o->no_deband = !_stricmp(val, "off");      /* [moonriver] issue #74 */
+        else if (!_stricmp(key, "color_depth")) o->color_depth16 = atoi(val) == 16;      /* [moonriver] issue #74 */
         else if (!_stricmp(key, "ambient_occlusion")) o->ambient_occlusion = !_stricmp(val, "on");      /* [moonriver] issue #90 */
         else if (!_stricmp(key, "ambient_occlusion_strength")) { float v = (float)atof(val) / 100.0f; o->ao_strength = !(v >= 0.0f) ? 0.0f : v > 1.0f ? 1.0f : v; }      /* !(>=): a NaN too */
         else if (!_stricmp(key, "ambient_occlusion_radius")) { float v = (float)atof(val); o->ao_radius = !(v >= 0.1f) ? 0.1f : v > 4.0f ? 4.0f : v; }
@@ -519,6 +527,7 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
         o->wide_height = g_opt.wide_height;
     }
     if (getenv("MR_UPSCALER")) o->upscaler = upscaler_of(getenv("MR_UPSCALER"));      /* [moonriver] issue 118 */
+    if (getenv("MR_COLOR_DEPTH")) o->color_depth16 = atoi(getenv("MR_COLOR_DEPTH")) == 16 || !strcmp(getenv("MR_COLOR_DEPTH"), "alt");      /* [moonriver] issue #74 (alt: TEST, nvn_vk_draw.c rt16_alt) */
     if (getenv("MR_SHARPNESS")) { float v = (float)atof(getenv("MR_SHARPNESS")) / 100.0f; o->sharpness = v < 0.0f ? 0.0f : v > 1.0f ? 1.0f : v; }
     {   const char *e = getenv("MR_FRAMEGEN");
         int kind = o->frame_gen_kind ? o->frame_gen_kind : 1;
@@ -573,9 +582,9 @@ static BOOL CALLBACK opt_load(PINIT_ONCE once, PVOID arg, PVOID *ctx) {
     {   char pw[16]; static const char *const k_hdr[3] = {"auto", "off", "on"};      /* [Recomps#1] finding 147 */
         if (o->hdr_paper_white > 0) snprintf(pw, sizeof pw, "%.0f", o->hdr_paper_white); else snprintf(pw, sizeof pw, "auto");
         printf("graphics options: hdr=%s hdr_format=%s hdr_paper_white=%s hdr_gamma=%s hdr_peak=%.0f (0 = auto)\n", k_hdr[o->hdr], o->hdr_scrgb ? "scrgb" : "hdr10", pw, o->hdr_srgb ? "srgb" : "2.2", o->hdr_peak); }
-    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s (strength %.0f, radius %.2f) hud_upscale=%s\n",      /* [issue 42] a log without them could not say what was set */
+    printf("graphics options: upscaler=%s sharpness=%.0f frame_generation=%s ambient_occlusion=%s (strength %.0f, radius %.2f) hud_upscale=%s color_depth=%d\n",      /* [issue 42] a log without them could not say what was set */
            k_upscaler[o->upscaler], o->sharpness * 100.0f, o->frame_gen == 1 ? "fsr" : o->frame_gen == 2 ? "dlss" : o->frame_gen ? "test" : "off", o->ambient_occlusion ? "on" : "off", o->ao_strength * 100.0f, o->ao_radius,
-           o->hud_upscale == 4 ? "4x" : o->hud_upscale == 2 ? "2x" : "off");
+           o->hud_upscale == 4 ? "4x" : o->hud_upscale == 2 ? "2x" : "off", o->color_depth16 ? 16 : 8);
     if (o->scale != 1.0f && o->renderer) printf("graphics options: resolution_scale=%.2f is ignored by the OpenGL renderer (Vulkan only)\n", o->scale);
     if (o->scale != 1.0f && (o->scale < 0.25f || o->scale > 3.0f)) printf("graphics options: resolution_scale=%.2f is outside 0.25 .. 3.0: the nearest of the two is used\n", o->scale);      /* PR #8 (stephenjayakar): above 1.0 allowed (nvn_vk_draw.c RS_MAX = 2.0) */
     fflush(stdout);

@@ -139,6 +139,7 @@ const std::vector<SettingDef>& setting_defs()
 		{"model_lod", "Model detail", "Highest keeps the finest detail at any distance; weaker GPUs may lose frame rate.",
 			{{"game", "Game"}, {"highest", "Highest"}}, 1, "game"},
 		{"deband", "Debanding", "Smooths the color bands of dark skies, fog and glows.", {{"on", "On"}, {"off", "Off"}}, 1},
+		{"color_depth", "Color depth", "16-bit keeps fine color steps in fog, glows and dark skies. Costs some GPU time. Stays 8-bit with DLSS, FSR 4, XeSS or frame generation.", {{"8", "8-bit (Game)"}, {"16", "16-bit"}}, 1, "8"},
 		{"ambient_occlusion", "Ambient occlusion", "Soft shadows where surfaces meet. Costs some GPU time.", {{"off", "Off"}, {"on", "On"}}, 1},
 		{"ambient_occlusion_strength", "AO strength", "How dark the ambient occlusion gets; lower is subtler.", {{"25", "25 %"}, {"50", "50 %"}, {"75", "75 %"}, {"100", "100 %"}}, 1, "75"},
 		{"ambient_occlusion_radius", "AO radius", "How far the ambient occlusion reaches.", {{"0.25", "0.25 m"}, {"0.5", "0.5 m"}, {"1", "1 m"}, {"2", "2 m"}}, 1, "1"},

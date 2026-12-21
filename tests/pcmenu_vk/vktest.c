@@ -78,6 +78,10 @@ static int g_sc_src, g_present_pic;
 static uint64_t pcm_cmd_serial(void) { return 0; }
 static void pcm_stg_wait(uint64_t serial) { if (serial) cmd_wait_all(); }
 static void pcm_upload(int wait); static void pcm_vk_draw(VkImage tgt); static void pcm_vk_free(void);
+typedef struct VTex { VkImage img; } VTex;       /* issue #74: a 16-bit picture (g_hdr) is never the target here */
+static struct { VkImage img; VkFormat fmt; } g_hdr;
+static VTex *tmp_color_image(VkFormat f, int bpb, int w, int h) { (void)f; (void)bpb; (void)w; (void)h; return NULL; }
+static void vt_layout(VTex *vt, VkImageLayout to) { (void)vt; (void)to; }
 #include "../../runtime/nvn_vk_pcmenu.c"
 void t_setup(int which, int anim);
 void t_perf_tick(int fps, double ms);
