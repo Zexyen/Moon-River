@@ -366,7 +366,8 @@ static void test_vdf_library_parser(void) {
 
 static void test_deferred_boot_init(void) {
 #ifndef _WIN32
-    char st[64] = {0};
+    char st[64] = {0}, msg[64] = {0}, code[32];
+    assert(mp_lobby_code_encode(109775241012345678ULL, code, sizeof code));
     unsetenv("MR_JOIN_LOBBY");
     setenv("MR_MULTIPLAYER", "steam", 1);
     mp_boot_init();
@@ -375,24 +376,78 @@ static void test_deferred_boot_init(void) {
     mp_status_text(st, sizeof st);
     assert(strcmp(st, "Steam (starts in Tag Climax)") == 0);
 
+    /* Invite overlay and invalid join text must not initialize Steamworks while deferred */
+    assert(mp_open_steam_invite() == 0);
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "Steam (starts in Tag Climax)") == 0);
+    assert(mp_join_by_code("not a lobby code", msg, sizeof msg) == 0);
+    assert(strcmp(msg, "Invalid lobby code") == 0);
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "Steam (starts in Tag Climax)") == 0);
+
+    /* Live option changes while deferred only refresh config and keep transport uninitialized */
+    setenv("MR_MULTIPLAYER", "lan", 1);
+    mp_apply_options();
+    assert(mp_active_mode() == MP_MODE_OFF);
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "LAN (starts in Tag Climax)") == 0);
+
+    setenv("MR_MULTIPLAYER", "off", 1);
+    mp_apply_options();
+    assert(mp_active_mode() == MP_MODE_OFF);
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "Offline (solo)") == 0);
+
+    /* Steam lobby code while mode is Off must not initialize transport */
+    assert(mp_join_by_code(code, msg, sizeof msg) == 0);
+    assert(strcmp(msg, "Steam not connected") == 0);
+    setenv("MR_MULTIPLAYER", "steam", 1);
+    mp_apply_options();
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "Steam (starts in Tag Climax)") == 0);
+
+    /* Entering Tag Climax (mp_init) after toggling to Off stays offline */
+    setenv("MR_MULTIPLAYER", "off", 1);
+    mp_apply_options();
+    mp_init();
+    assert(mp_active_mode() == MP_MODE_OFF);
+    assert(!mp_steam_ready());
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "Offline (solo)") == 0);
+
+    /* Once initialized, mp_apply_options switches modes live */
+    mp_test_configure_lan(42510, NULL, 0);
+    setenv("MR_MULTIPLAYER", "lan", 1);
+    mp_apply_options();
+    assert(mp_active_mode() == MP_MODE_LAN);
+    setenv("MR_MULTIPLAYER", "off", 1);
+    mp_apply_options();
+    assert(mp_active_mode() == MP_MODE_OFF);
+    mp_shutdown();
+
+    /* While deferred in LAN mode, invalid text stays deferred; valid ip:port initializes LAN */
+    mp_test_configure_lan(42512, NULL, 0);
     setenv("MR_MULTIPLAYER", "lan", 1);
     mp_boot_init();
     assert(mp_active_mode() == MP_MODE_OFF);
     mp_status_text(st, sizeof st);
     assert(strcmp(st, "LAN (starts in Tag Climax)") == 0);
-
-    mp_test_configure_lan(42510, NULL, 0);
-    mp_init();
-    assert(mp_active_mode() == MP_MODE_LAN);
-    mp_shutdown();
+    assert(mp_join_by_code("not-an-ip", msg, sizeof msg) == 0);
+    assert(strcmp(msg, "Invalid lobby code") == 0);
     assert(mp_active_mode() == MP_MODE_OFF);
+    mp_status_text(st, sizeof st);
+    assert(strcmp(st, "LAN (starts in Tag Climax)") == 0);
+    assert(mp_join_by_code("127.0.0.1:42512", msg, sizeof msg) == 1);
+    assert(strstr(msg, "LAN host set") != NULL);
+    assert(mp_active_mode() == MP_MODE_LAN);
+    mp_leave_lobby();
+    mp_shutdown();
 
     /* +connect_lobby at boot should initialize eagerly instead of deferring */
-    char code[32];
-    assert(mp_lobby_code_encode(109775241012345678ULL, code, sizeof code));
     char *argv[] = {"moon-river-runtime", "+connect_lobby", code};
     mp_boot_args(3, argv);
     mp_test_configure_lan(42511, NULL, 0);
+    setenv("MR_MULTIPLAYER", "lan", 1);
     mp_boot_init();
     assert(mp_active_mode() == MP_MODE_LAN);
     mp_leave_lobby();

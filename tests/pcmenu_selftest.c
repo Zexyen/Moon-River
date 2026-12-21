@@ -515,9 +515,9 @@ int main(int argc, char **argv) {
         AcquireSRWLockExclusive(&g_lock);
         g_mp_inited_stub = 0;
         sec_go(0);
-        assert(g_mp_inited_stub == 0);                     /* opening F1 must not init Steamworks until Multiplayer page opens */
+        assert(g_mp_inited_stub == 0);                     /* opening F1 must not init Steamworks */
         assert(row_on(mpp) && activate(mpp, 1) && g_page == 3);
-        assert(g_mp_inited_stub == 1);
+        assert(g_mp_inited_stub == 0);                     /* opening F1 > Multiplayer stays deferred so toggling Off never attaches Steamworks */
         int prev_app = g_mp_applied;
         change(mpm, 1, 0); assert(g_mp_applied == prev_app + 1);
         change(mppv, 1, 0); assert(g_mp_applied == prev_app + 2);
@@ -525,6 +525,7 @@ int main(int argc, char **argv) {
         assert(activate(mpc, 1) && !strcmp(g_clip, "MR-TEST1234"));
         assert(activate(mpj, 1) && strstr(g_mp_msg, "Lobby queued") != NULL);
         assert(activate(mpl, 1) && g_mp_left == 1);
+        assert(g_mp_inited_stub == 0);
         page_go(0, 3);
         assert(g_page == 0 && g_sec == 0 && g_sel == mpp);
         ReleaseSRWLockExclusive(&g_lock);

@@ -304,7 +304,7 @@ static int mr_main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--prepare-shaders")) { int nvn_vk_prepare_shaders(const char *); return nvn_vk_prepare_shaders(argc > 2 ? argv[2] : NULL); }
     gfx_options();      /* [Recomps#1] read graphics.ini before the game starts: frame_rate sets the lifted code's switches (gfx_options.c) */
     mp_boot_args(argc, argv);
-    mp_boot_init();     /* defer Steamworks (AppID 480) until Tag Climax or F1 > Multiplayer so Steam Input does not hijack controllers in Story Mode */
+    mp_boot_init();     /* defer Steamworks (AppID 480) until Tag Climax or joining a lobby so Steam Input does not hijack controllers in Story Mode */
     /* data symbols the game imports from the SDK module get their real values (see gen_sdkdata.py) */
     for (int i = 0; i < sdk_data_count; i++) {
         void *copy = _aligned_malloc(sdk_data[i].size, 16);
