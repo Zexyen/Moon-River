@@ -275,7 +275,7 @@ static float fsr_ratio(int mode) {
     return k[mode];
 }
 static int fsr_hdr(const VTex *vt) { return vt->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 || vt->fmt == VK_FORMAT_R16G16B16A16_SFLOAT; }
-static int fsr_scene_fmt(const VTex *vt) { return fsr_hdr(vt) || vt->fmt == VK_FORMAT_R8G8B8A8_UNORM; }      /* [issue 42] Bayonetta 2 draws its scene in RGBA8 */
+static int fsr_scene_fmt(const VTex *vt) { return fsr_hdr(vt) || vt->fmt == VK_FORMAT_R8G8B8A8_UNORM || vt->gfmt == VK_FORMAT_R8G8B8A8_UNORM; }      /* [issue 42] Bayonetta 2 draws its scene in RGBA8 (issue #74: or 16 bits, color_depth = 16; still 0..1, not HDR) */
 static void fsr_off(const char *why) { if (F.ok >= 0) printf("nvn_vk_fsr: FSR is off: %s\n", why); F.ok = -1; game_fsr_w = game_fsr_h = 0; }
 
 static VkImageView fsr_view(VTex *vt, int lvl0, int nlvl) {
@@ -642,7 +642,8 @@ static void fsr_run(Tex *col, Tex *depth, int fx) {
     fsr_dispatch(P_MV, src_x, src_y);
     if (!reset) fsr_mv_dump(depth, vd, w, h);      /* motion vectors, step 3: the objects' own over the camera's (fsr_mv_pass) */
     fg_scene(vd, w, h, reset);                      /* [moonriver] issue 119: frame generation takes this frame's depth and vectors (nvn_vk_fg.c) */
-    if (g_rs_mode < 6 || !(g_rs_mode < 11 ? dlss_run(vc, vd, w, h, uw, uh, reset) : g_rs_mode < 16 ? fsr4_run(vc, vd, w, h, uw, uh, reset) : xess_run(vc, vd, w, h, uw, uh, reset))) {      /* [moonriver] issue 190: DLSS, FSR 4 or XeSS writes FI_OUT from the same inputs (nvn_vk_dlss.c, nvn_vk_fsr4.c, nvn_vk_xess.c) */
+    if (g_rs_mode >= 6 && vc->gfmt) { static int said; if (!said++) { printf("nvn_vk_fsr: color_depth = 16: DLSS, FSR 4 and XeSS take 8 bits here; FSR 3.1 runs (restart with the upscaler chosen to keep 8 bits)\n"); fflush(stdout); } }      /* issue #74 (rt16_on) */
+    if (g_rs_mode < 6 || vc->gfmt || !(g_rs_mode < 11 ? dlss_run(vc, vd, w, h, uw, uh, reset) : g_rs_mode < 16 ? fsr4_run(vc, vd, w, h, uw, uh, reset) : xess_run(vc, vd, w, h, uw, uh, reset))) {      /* [moonriver] issue 190: DLSS, FSR 4 or XeSS writes FI_OUT from the same inputs (nvn_vk_dlss.c, nvn_vk_fsr4.c, nvn_vk_xess.c) */
     fsr_dispatch(P_PREP, src_x, src_y);
     fsr_dispatch(P_LUMA, spd_x, spd_y);
     fsr_dispatch(P_SCPYR, spd_x, spd_y);
