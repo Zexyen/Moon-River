@@ -30,6 +30,7 @@ static struct {
     uint64_t ver; char name[32];                   /* the FSR 4 version the DLL offers for this device */
     Fsr4Ctx *cur, *old[8];                         /* old: replaced contexts, destroyed a few frames later (commands not yet run may use them) */
     int w, h, uw, uh, hdr;                         /* the largest sizes the context in use was created for */
+    FImg col16;                                    /* issue #74: a 16-bit UNORM scene as RGBA16F (AMD's interface has no name for 16-bit UNORM) */
     int msgs; LONG64 runs, made;
 } A4;
 /* the features AMD's sample turns on for the FSR 4 models beyond the 1.1 - 1.3 ones this device already has whole:
@@ -177,7 +178,13 @@ static int fsr4_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset)
     struct ffxDispatchDescUpscale d; memset(&d, 0, sizeof d);
     rc_flush();                                    /* the SDK records into the command buffer itself */
     d.header.type = FFX_API_DISPATCH_DESC_TYPE_UPSCALE; d.commandList = R.cmd;
-    d.color = fsr4_res(vc, FFX_API_RESOURCE_STATE_COMPUTE_READ, &bad); d.depth = fsr4_res(vd, FFX_API_RESOURCE_STATE_COMPUTE_READ, &bad);
+    if (vc->gfmt) {                                /* issue #74 (color_depth = 16): the scene's colour goes in as an RGBA16F copy, in vc's layout */
+        VkImageLayout l0 = vc->layout;
+        if (!A4.col16.vt || A4.col16.vt->w != vc->w || A4.col16.vt->h != vc->h) { if (A4.col16.vt) vt_garbage(A4.col16.vt); fsr_img(&A4.col16, VK_FORMAT_R16G16B16A16_SFLOAT, vc->w, vc->h, 1, 0); }
+        vt_blit_all(vc, A4.col16.vt);
+        vt_layout(vc, l0); vt_layout(A4.col16.vt, l0);
+    }
+    d.color = fsr4_res(vc->gfmt ? A4.col16.vt : vc, FFX_API_RESOURCE_STATE_COMPUTE_READ, &bad); d.depth = fsr4_res(vd, FFX_API_RESOURCE_STATE_COMPUTE_READ, &bad);
     d.motionVectors = fsr4_res(mv, FFX_API_RESOURCE_STATE_COMPUTE_READ, &bad); d.output = fsr4_res(out, FFX_API_RESOURCE_STATE_UNORDERED_ACCESS, &bad);
     d.motionVectors.description.usage &= ~(uint32_t)FFX_API_RESOURCE_USAGE_UAV;      /* read only here, whatever else we write it with */
     if (bad) { vt_layout(mv, VK_IMAGE_LAYOUT_GENERAL); printf("nvn_vk_fsr4: an image has Vulkan format %d, which AMD's interface has no name for\n", bad); fsr4_off("an image format AMD's interface cannot take", 0); return 0; }
@@ -200,6 +207,7 @@ static int fsr4_run(VTex *vc, VTex *vd, int w, int h, int uw, int uh, int reset)
     return 1;
 }
 static void fsr4_present(void) {                   /* fsr_present: replaced contexts whose frames are done; the one in use when FSR 4 was turned off */
+    if (A4.col16.vt && (A4.ok != 1 || g_rs_mode < 11 || g_rs_mode > 15)) { vt_garbage(A4.col16.vt); memset(&A4.col16, 0, sizeof A4.col16); }      /* issue #74: FSR 4 off */
     if (A4.ok != 1) return;
     if (A4.cur && (g_rs_mode < 11 || g_rs_mode > 15)) fsr4_retire();
     for (int i = 0; i < 8; i++) if (A4.old[i] && F.frame - A4.old[i]->frame > 4) { A4.destroy(&A4.old[i]->c, NULL); free(A4.old[i]); A4.old[i] = NULL; }
@@ -208,7 +216,7 @@ static void fsr4_shutdown(void) {                  /* fsr_shutdown: the GPU is i
     if (A4.ok != 1) return;
     if (A4.cur) { A4.destroy(&A4.cur->c, NULL); free(A4.cur); }
     for (int i = 0; i < 8; i++) if (A4.old[i]) { A4.destroy(&A4.old[i]->c, NULL); free(A4.old[i]); }
-    A4.ok = 0; A4.cur = NULL; memset(A4.old, 0, sizeof A4.old);      /* (the DLL stays loaded: its handle and functions are kept) */
+    A4.ok = 0; A4.cur = NULL; memset(A4.old, 0, sizeof A4.old); memset(&A4.col16, 0, sizeof A4.col16);      /* (col16's image went with g_vtex_all) */      /* (the DLL stays loaded: its handle and functions are kept) */
 }
 #else
 static void **fsr4_device_exts(const VkExtensionProperties *dext, uint32_t ndext, void **tail) { (void)dext; (void)ndext; return tail; }

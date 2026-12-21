@@ -1312,8 +1312,8 @@ struct VTex {
  * formats do and holds every k / 255 exactly (65535 = 255 x 257), so what the game writes reads back the same; only blends and
  * filtered reads keep the fractions 8 bits rounded away. The picture is dithered once at the present (hdr_pass). What the
  * game reads or writes with the CPU still goes through 8 bits (an 8-bit temporary and a blit: rs_temp, vt->gfmt). Latched at
- * the first image; off with an upscaler of another vendor (DLSS, FSR 4, XeSS) or frame generation: AMD's interface has no
- * 16-bit UNORM format and the others are not tried; switched to one of them later, FSR 3.1 runs (fsr_run). */
+ * the first image. AMD's interface (FSR 4, its frame generation) has no 16-bit UNORM format: those get 16-bit float pictures
+ * (fsr_out_float, fsr4_run, fg_make); DLSS and XeSS take the images as they are. */
 static int g_rt16 = -1;
 static LONG64 g_rt16_images, g_rt16_bytes, g_rt16_demoted;
 static Tex *g_rt16_keep[64];                       /* textures that went back to 8 bits (rt16_demote) */
@@ -1325,8 +1325,7 @@ static int rt16_on(void) {
         const GfxOptions *o = gfx_options();
         const VkFlags need = VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BIT | VK_FORMAT_FEATURE_COLOR_ATTACHMENT_BLEND_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_BIT | VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT |
                              VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT | VK_FORMAT_FEATURE_TRANSFER_SRC_BIT | VK_FORMAT_FEATURE_TRANSFER_DST_BIT;
-        const char *why = !o->color_depth16 ? NULL : o->upscaler >= 6 ? "the upscaler (DLSS, FSR 4 and XeSS take 8 bits here)" : o->frame_gen ? "frame generation (it takes 8 bits)" :
-                          !fmt_supported(VK_FORMAT_R16G16B16A16_UNORM, need) ? "the GPU (it cannot draw, blend, filter and blit 16-bit UNORM colour)" : NULL;
+        const char *why = !o->color_depth16 || fmt_supported(VK_FORMAT_R16G16B16A16_UNORM, need) ? NULL : "the GPU (it cannot draw, blend, filter and blit 16-bit UNORM colour)";
         g_rt16 = o->color_depth16 && !why;
         if (o->color_depth16) { printf("nvn_vk_rt16: color_depth = 16: %s%s\n", why ? "stays 8 bits because of " : "the game's screen targets are made in 16 bits a colour", why ? why : ""); fflush(stdout); }
     }
@@ -1770,7 +1769,7 @@ static VTex *rs_temp(VTex *like, int w, int h) {
  * than the screen) would lose the samples between and alias. So the picture is first halved, each step a linear blit of
  * exactly 2:1 (the mean of 2x2 texels), until it is at most twice the window; then the usual blit. The images stay from frame
  * to frame; one of another size goes to the garbage list (the frames in flight may still read it). */
-static VTex *g_rs_chain[6];
+static VTex *g_rs_chain[6], *g_rs_chain_fg[6];      /* _fg: the generated picture's (issue #74: RGBA16F beside a 16-bit frame, which would remake each step twice a frame) */
 static VTex *rs_chain_image(VTex **slot, VTex *like, int w, int h) {
     VTex *vt = *slot;
     if (vt && vt->w == w && vt->h == h && vt->fmt == like->fmt) return vt;
@@ -2065,15 +2064,18 @@ static void blit_image_aspects(VkImage src, VkImage dst, const VkImageBlit *b, V
  * again at its next draw, held like the first run at a scale when it was never made. */
 /* issue #74: t's image made again (in 16 bits or 8, as rt16_wants and rt16_on say now), the texels blitted over. A command
  * buffer is being recorded, no pass is open. */
-static VTex *rt16_remake(Tex *t, VTex *vt) {
-    t->vk = NULL;
-    VTex *nv = vt_get2(t, 0);
+static void vt_blit_all(VTex *from, VTex *to) {   /* level 0, layer 0 of `from` onto all of `to`, the formats converted; left in their transfer layouts */
     VkImageBlit b;
     memset(&b, 0, sizeof b);
     b.srcSubresource.aspectMask = b.dstSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.srcSubresource.layerCount = b.dstSubresource.layerCount = 1;
-    b.srcOffsets[1].x = vt->w; b.srcOffsets[1].y = vt->h; b.srcOffsets[1].z = 1; b.dstOffsets[1].x = nv->w; b.dstOffsets[1].y = nv->h; b.dstOffsets[1].z = 1;
-    vt_layout(vt, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vt_layout(nv, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    vkCmdBlitImage(R.cmd, vt->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, nv->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+    b.srcOffsets[1].x = from->w; b.srcOffsets[1].y = from->h; b.srcOffsets[1].z = 1; b.dstOffsets[1].x = to->w; b.dstOffsets[1].y = to->h; b.dstOffsets[1].z = 1;
+    vt_layout(from, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL); vt_layout(to, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    vkCmdBlitImage(R.cmd, from->img, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, to->img, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &b, VK_FILTER_NEAREST);
+}
+static VTex *rt16_remake(Tex *t, VTex *vt) {
+    t->vk = NULL;
+    VTex *nv = vt_get2(t, 0);
+    vt_blit_all(vt, nv);
     vt_garbage(vt);
     return nv;
 }
@@ -8584,8 +8586,7 @@ swap: ;
     if (V.swapchain && (hdr_mode_want() != V.hdr || swapchain_resized())) { cmd_wait_all(); swapchain_destroy(); InterlockedIncrement64(&g_vk_recreated); }      /* [Recomps#1] finding 147: HDR switch or window resize (Wayland never returns OUT_OF_DATE) */
     /* [moonriver] issue 119: with a generated picture (fg_make) the rest runs twice: first for that picture, presented as
      * the frame was until now (at its tick), then for the frame itself, kept for half a frame later (g_pend[1]) */
-    if (vt && vt->gfmt && gfx_options()->frame_gen && !progress) { static int said; if (!said++) { printf("nvn_vk_rt16: color_depth = 16: frame generation takes 8 bits; it runs after a restart (it keeps color depth at 8)\n"); fflush(stdout); } }      /* issue #74 */
-    VTex *vt_real = vt, *gen = !progress && vt && vt->samples == 1 && !vt->gfmt ? fg_make(t, vt, t_present) : NULL;
+    VTex *vt_real = vt, *gen = !progress && vt && vt->samples == 1 ? fg_make(t, vt, t_present) : NULL;
     for (int fgp = gen ? 0 : 1; fgp < 2; fgp++) {
     VTex *vt = fgp ? vt_real : gen;
     uint32_t index = 0;
@@ -8636,7 +8637,7 @@ swap: ;
             }
             memcpy(fl_s4, s4, sizeof fl_s4);           /* PR #8: taken BEFORE rs_reduce: fl_capture reads this rectangle of vt itself, not of a reduction step */
             VTex *src = vt;
-            if (vt->rs && vt->sx > 1.0f) rs_reduce(g_rs_chain, &src, s4, (int)V.extent.width, (int)V.extent.height);      /* PR #8 (stephenjayakar): track O, supersampling: halved in 2:1 steps to at most twice the window */
+            if (vt->rs && vt->sx > 1.0f) rs_reduce(fgp ? g_rs_chain : g_rs_chain_fg, &src, s4, (int)V.extent.width, (int)V.extent.height);      /* PR #8 (stephenjayakar): track O, supersampling: halved in 2:1 steps to at most twice the window */
             memset(&b, 0, sizeof b);
             b.srcSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT; b.srcSubresource.layerCount = 1; b.dstSubresource = b.srcSubresource;
             b.srcOffsets[0].x = s4[0]; b.srcOffsets[0].y = s4[1]; b.srcOffsets[1].x = s4[0] + s4[2]; b.srcOffsets[1].y = s4[1] + s4[3]; b.srcOffsets[1].z = 1;
