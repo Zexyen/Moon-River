@@ -22,6 +22,8 @@ int  nnpad_mash_assist(void);                   /* [moonriver] [general] mash_as
 int  nnpad_mash_assist_set(const char *val);    /* on / off, written and applied at once */
 const char *nnpad_deadzone_setting(void);       /* [moonriver] [general] deadzone as written ("0.10"); set: 0.00..0.90, written and applied at once */
 int  nnpad_deadzone_set(const char *val);
+const char *nnpad_rumble_setting(void);         /* [moonriver] [general] rumble_strength as written ("1.00"; "0.00" when rumble = off); set: 0.00..2.00, written and applied at once */
+int  nnpad_rumble_set(const char *val);
 int  nnpad_bind_get(unsigned char *out);        /* [moonriver] [general] bind_controls: 1 = custom (out[0..15] filled), 0 = game's Control Type */
 int  nnpad_bind_set(const unsigned char *b);    /* NULL = back to game's Control Type; else writes a 16-button permutation to controllers.ini */
 int  nnpad_bind_live(void);                     /* 1 when custom gameplay rebinding is active for the controller in use (0 on keyboard) */
