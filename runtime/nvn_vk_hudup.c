@@ -552,6 +552,7 @@ static VkImageView hud_up_view(int s, Tex *t, VTex *vt, const View *view, int di
             lw = nw; lh = nh;
         }
         up->layout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
+        dsh_forget();                              /* issue #154: the dispatches' push constants overwrote the draw's (alpha test: the draw was lost) */
         if (!dispatched) { vt_garbage(vt->hud_up); vt->hud_up = NULL; return NULL; }
         vt->hud_up_gen = vt->put_gen;
         g_hudup.upscaled_n++;
