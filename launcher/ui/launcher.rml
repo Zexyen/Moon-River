@@ -15,7 +15,7 @@
 
 	<!-- ======================================================================= title menu -->
 	<div class="screen title" data-if="screen == 'title'" data-class-leaving="leaving">
-		<img class="logo" src="img/logo.png"/>
+		<img class="logo" src="gen:intro"/>
 		<div class="update-pill" data-if="update_tag != ''" data-event-click="update()">{{ update_tag }} is out</div>
 		<div class="menu">
 			<div data-for="m, i : menu" class="mi" data-class-on="m.selected" data-class-far="m.far"

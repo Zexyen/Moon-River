@@ -6,7 +6,10 @@
 #include <map>
 #include <vector>
 #include <SDL3/SDL.h>
+#include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/FileInterface.h>
 #include <RmlUi/Core/Log.h>
+#include <SDL3_image/SDL_image.h>
 #include "../../runtime/prompt_art.h"
 
 // Procedural textures by name, with parameters after '?' (colors as rrggbb, alpha 0-255):
@@ -21,6 +24,7 @@
 //   gen:fade?c=&a=&d=                                    fading hairline: d=l (left->right), d=r (right->left), d=c (both ends)
 //   gen:pill?w=&h=&f=&fa=&c=&a=&l=&glow=                 smooth antialiased rounded bar / disc (switches, knobs)
 //   gen:glyph?n=&c=&t=                                   outlined glowing button prompt (Xbox, PlayStation, Switch, Keyboard)
+//   gen:intro                                            the title's logo, at the time set_intro gave
 //   gen:grad?d=&c0=&a0=&c1=&a1=&c2=&a2=&c3=&a3=&p1=&p2=  up to 4-stop horizontal (d=h) or vertical (d=v) gradient
 namespace {
 
@@ -687,7 +691,48 @@ Image grad(const Params& p)
 	return im;
 }
 
+// a PNG file as straight RGBA, or an empty image
+Image load_png(const Rml::String& path)
+{
+	Rml::String data;
+	Rml::GetFileInterface()->LoadFile(path, data);
+	SDL_Surface* file = data.empty() ? nullptr : IMG_LoadTyped_IO(SDL_IOFromConstMem(data.data(), data.size()), true, "png");
+	SDL_Surface* s = file ? SDL_ConvertSurface(file, SDL_PIXELFORMAT_RGBA32) : nullptr;
+	Image im(s ? s->w : 0, s ? s->h : 0);
+	for (int y = 0; y < im.h; y++)
+		std::memcpy(&im.px[size_t(y) * im.w * 4], static_cast<Rml::byte*>(s->pixels) + size_t(y) * s->pitch, size_t(im.w) * 4);
+	SDL_DestroySurface(s);
+	SDL_DestroySurface(file);
+	return im;
+}
+
+// logo-intro.png: on its left the logo without its river and gold, on its right when they reach each pixel (0-250)
+Image intro_frame(const Image& whole, const Image& parts, float seconds)
+{
+	const float flow = std::clamp((seconds - .5f) / 2.8f, 0.f, 1.f);
+	const float front = (.5f - .5f * std::cos(flow * 3.14159265f)) * 1.03f;
+	Image im(whole.w, whole.h);
+	for (int y = 0; y < im.h; y++)
+		for (int x = 0; x < im.w; x++)
+		{
+			const size_t at = (size_t(y) * im.w + x) * 4, left = (size_t(y) * parts.w + x) * 4;
+			const int when = parts.px[left + size_t(im.w) * 4];
+			const float k = std::clamp((front - when / 250.f) / .02f, 0.f, 1.f);
+			const float a0 = parts.px[left + 3] * (1 - k), a1 = whole.px[at + 3] * k;
+			for (int c = 0; c < 3; c++)
+				im.px[at + c] = Rml::byte((parts.px[left + c] * a0 + whole.px[at + c] * a1) / 255.f + .5f);
+			im.px[at + 3] = Rml::byte(a0 + a1 + .5f);
+		}
+	return im;
+}
+
 } // namespace
+
+void UiRender::set_intro(float seconds)
+{
+	intro = seconds;
+	Rml::ReleaseTexture("gen:intro", this);       // loaded again, at the new time, when it is next drawn
+}
 
 Rml::TextureHandle UiRender::LoadTexture(Rml::Vector2i& texture_dimensions, const Rml::String& source)
 {
@@ -703,6 +748,20 @@ Rml::TextureHandle UiRender::LoadTexture(Rml::Vector2i& texture_dimensions, cons
 	{
 		name = spec.substr(0, q);
 		query = spec.substr(q + 1);
+	}
+	if (name == "intro")
+	{
+		if (intro < INTRO_SECONDS)
+		{
+			static const Image whole = load_png(img + "/logo.png"), parts = load_png(img + "/logo-intro.png");
+			if (whole.w > 0 && parts.w == whole.w * 2 && parts.h == whole.h)
+			{
+				const Image im = intro_frame(whole, parts, intro);
+				texture_dimensions = {im.w, im.h};
+				return GenerateTexture({im.px.data(), im.px.size()}, texture_dimensions);
+			}
+		}
+		return RenderInterface_SDL_GPU::LoadTexture(texture_dimensions, img + "/logo.png");
 	}
 	const Params p = parse(query);
 	Image im = name == "glow" ? glow(p)

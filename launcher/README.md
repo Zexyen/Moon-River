@@ -10,7 +10,7 @@ on Windows, and is also put in a bundle, `build/Moon River.app` (`macos/make_app
 
 `src/platform.h` sets `APP_NAME` (`Moon River`), `APP_ID` (`moon-river`), `UPDATE_REPO` (`Zexyen/Moon-River`), and
 `LAUNCHER_NAME` (`moon-river-launcher`, also the CMake target in `CMakeLists.txt`). The art in `ui/img` (`logo.png`
-and `icon.png`) is Moon River's own wordmark and moon-and-river R app icon; the night sky, live astronomical moon
+and `icon.png`) is Moon River's own wordmark and crescent-over-river app icon; the night sky, live astronomical moon
 phase, river reflection, progress disc and outlined button glyphs are generated procedurally in `src/ui_render.cpp`.
 
 ## Build
@@ -75,13 +75,15 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
   at once and ends when it does, for a Steam shortcut (Steam Deck game mode), Playnite, LaunchBox or a desktop entry.
   Settings → Display → Desktop shortcut writes a shortcut that does this (`create_shortcut` in `src/platform.cpp`):
   `Moon River.lnk` on the Windows desktop, `moon-river.desktop` in the Linux application menu and on the desktop. Its
-  icon (`win32/launcher.ico`, `ui/img/icon.png`) is Moon River's moon-and-river R icon.
+  icon (`win32/launcher.ico`, `ui/img/icon.png`) is Moon River's crescent-over-river icon.
 - **Input.** Mouse, keyboard (arrows, Enter, Escape) and controllers (d-pad or stick, A/Cross select, B/Circle back;
   left and right change a setting, LB/RB switch settings tabs).
 - **Test aids.** Environment variables: `MR_REPO`, `MR_SCREEN` (`title`, `setup`, `build`, `mods`, `settings`),
   `MR_TAB` (`0..2`), `MR_BUILD_DEMO`, `MR_MOON_PHASE` (`0..1`), `MR_UPDATE_DEMO`, `MR_SLOWMO`, `MR_SHOT=<file.png>`,
-  `MR_NO_DIALOG` (no message box on a failed start, Windows).
+  `MR_INTRO=<seconds>` (with `MR_SHOT`: the title's logo at that time of its animation), `MR_NO_DIALOG` (no message box on a failed start, Windows).
 
 Fonts in `ui/fonts` (Marcellus, Source Sans 3) are under the SIL Open Font License (the `OFL-*.txt` files next to
-them). The pictures in `ui/img` (`logo.png`, `icon.png`, `icon-small.png`) are Moon River's own art, and the procedural
-textures (sky, live moon phase, river shimmer, progress ring and glyphs) are generated in `src/ui_render.cpp`.
+them). The pictures in `ui/img` (`logo.png`, `icon.png`, `icon-small.png`, `logo-intro.png`) are Moon River's own art, and the
+procedural textures (sky, live moon phase, river shimmer, progress ring and glyphs) are generated in
+`src/ui_render.cpp`. The title's logo draws itself once at start from `logo-intro.png` (`intro_frame`
+there): a new `logo.png` needs a new one.
