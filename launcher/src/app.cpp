@@ -129,6 +129,7 @@ const std::vector<SettingDef>& setting_defs()
 		{"steam_lobby_privacy", "Steam lobby privacy", "Who can see and join your hosted Steam Tag Climax room.", {{"friends", "Friends only"}, {"public", "Public"}, {"private", "Private"}}, 0, "friends"},
 		// the launcher's own (config/launcher.ini; the game never reads it): App::sound
 		{"sounds", "Launcher sounds", "Soft ticks as you move through these screens.", {{"on", "On"}, {"off", "Off"}}, 0, nullptr, "/launcher.ini"},
+		{"icon", "Launcher icon", "On the launcher's window and in the corner of these screens.", {{"river", "Moon and river"}, {"ornate", "Ornate dial"}}, 0, nullptr, "/launcher.ini"},   // App::use_icon
 		{"graphics_preset", "Graphics preset", "Sets internal resolution, shadow resolution, HUD upscaling, ambient occlusion, debanding and model detail together. Each setting can still be changed on its own afterward.",
 			{{"low", "Low"}, {"medium", "Medium"}, {"high", "High"}, {"ultra", "Ultra"}}, 1, "medium"},
 		{"resolution_scale", "Internal resolution", "720p is the console's docked size.",
@@ -542,13 +543,7 @@ bool App::create_window()
 		return false;
 	}
 	SDL_SetWindowMinimumSize(window, 640, 400);
-#if SDL_VERSION_ATLEAST(3, 4, 0)
-	if (SDL_Surface* icon = SDL_LoadPNG((paths.ui + "/img/icon.png").c_str()))
-	{
-		SDL_SetWindowIcon(window, icon);
-		SDL_DestroySurface(icon);
-	}
-#endif
+	use_icon();
 	gpu = SDL_CreateGPUDevice(shaders, false, nullptr);
 	if (!gpu)
 	{
@@ -572,6 +567,23 @@ bool App::create_window()
 		SDL_SetGPUSwapchainParameters(gpu, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, SDL_GPU_PRESENTMODE_MAILBOX);
 	log_line("launcher: present mode=%s", mailbox ? "mailbox" : "vsync");
 	return true;
+}
+
+// the icon chosen in Settings (config/launcher.ini)
+void App::use_icon()
+{
+	const std::string name = ini_get(paths.config + "/launcher.ini", "", "icon", "river") == "ornate" ? "icon-ornate" : "icon";
+	icon_file = paths.ui + "/img/" + name + ".png";
+	icon_small = "img/" + name + "-small.png";
+	if (model)
+		model.DirtyVariable("icon_small");
+#if SDL_VERSION_ATLEAST(3, 4, 0)
+	if (SDL_Surface* icon = SDL_LoadPNG(icon_file.c_str()))
+	{
+		SDL_SetWindowIcon(window, icon);
+		SDL_DestroySurface(icon);
+	}
+#endif
 }
 
 bool App::create_ui()
@@ -693,6 +705,7 @@ void App::bind_model()
 	c.Bind("version", &version);
 	c.Bind("app_name", &app_name);
 	c.Bind("stale", &stale);
+	c.Bind("icon_small", &icon_small);
 	c.Bind("moon_src", &moon_src);
 	c.Bind("shimmer_src", &shimmer_src);
 	c.Bind("moon_phase_name", &moon_phase_name);
@@ -790,7 +803,7 @@ void App::bind_model()
 		// the release's own launcher at the top, which an update keeps in place; a checkout without one: this program
 		std::string top = paths.repo + "/" LAUNCHER_NAME MR_EXE, said;
 		const char* desktop = SDL_GetUserFolder(SDL_FOLDER_DESKTOP);
-		create_shortcut(desktop ? desktop : "", is_program(top) ? top : paths.self, paths.ui + "/img/icon.png", &said);
+		create_shortcut(desktop ? desktop : "", is_program(top) ? top : paths.self, icon_file, &said);
 		shortcut_note = said;
 		model.DirtyVariable("shortcut_note");
 	});
@@ -1941,6 +1954,8 @@ void App::step_setting(int index, int dir)
 				session_changed[i] = true;
 	refresh_settings(index);
 	prompts_read();
+	if (!std::strcmp(d.key, "icon"))
+		use_icon();
 	sound(0);                              // (after the write: switching the sounds on ticks, off does not)
 }
 
