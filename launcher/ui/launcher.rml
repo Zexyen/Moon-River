@@ -35,7 +35,7 @@
 			<div class="hline"></div>
 		</div>
 		<div class="foot">
-			<img class="ficon" src="img/icon.png"/>
+			<img class="ficon" src="img/icon-small.png"/>
 			<div class="fl">{{ footer_info }}</div>
 			<div class="grow"></div>
 			<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok"/><span>OK</span></div>
@@ -46,7 +46,7 @@
 	<!-- ======================================================================= first run / your dump -->
 	<div class="screen setup" data-if="screen == 'setup'" data-class-leaving="leaving">
 		<div class="crumb">
-			<img class="crumb-icon" src="img/icon.png" data-event-click="go('title')"/>
+			<img class="crumb-icon" src="img/icon-small.png" data-event-click="go('title')"/>
 			<span class="crumb-home" data-event-click="go('title')">{{ app_name }}</span>
 			<div class="crumb-sep"></div>
 			<span class="crumb-cur">{{ built ? 'Your dump' : 'First run' }}</span>
@@ -121,7 +121,7 @@
 		</div>
 		<div class="band2">{{ verified ? 'Your dump checks out. Begin the build.' : checking ? 'Checking your dump. This takes about a minute.' : (dump_mode == 1 ? 'Choose your NSP/XCI files and prod.keys, then check.' : 'Choose your dump folder, then check the dump.') }}</div>
 		<div class="foot">
-			<img class="ficon" src="img/icon.png"/>
+			<img class="ficon" src="img/icon-small.png"/>
 			<div class="fl">{{ setup_footer }}</div>
 			<div class="grow"></div>
 			<div class="hint" key="e"><img class="gl" key="q" data-attr-src="glyph_tab_l"/><img class="gl" data-attr-src="glyph_tab_r"/><span>Source</span></div>
@@ -133,7 +133,7 @@
 	<!-- ======================================================================= building -->
 	<div class="screen build" data-if="screen == 'build'" data-class-leaving="leaving">
 		<div class="crumb">
-			<img class="crumb-icon" src="img/icon.png" data-event-click="go('title')"/>
+			<img class="crumb-icon" src="img/icon-small.png" data-event-click="go('title')"/>
 			<span class="crumb-home" data-event-click="go('title')">{{ app_name }}</span>
 			<div class="crumb-sep"></div>
 			<span class="crumb-cur">Building</span>
@@ -166,7 +166,7 @@
 		</div>
 		<div class="band2">{{ build_line }}</div>
 		<div class="foot">
-			<img class="ficon" src="img/icon.png"/>
+			<img class="ficon" src="img/icon-small.png"/>
 			<div class="fl">{{ build_footer }}</div>
 			<div class="grow"></div>
 			<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok"/><span>OK</span></div>
@@ -177,7 +177,7 @@
 	<!-- ======================================================================= mods -->
 	<div class="screen mods" data-if="screen == 'mods'" data-class-leaving="leaving">
 		<div class="crumb">
-			<img class="crumb-icon" src="img/icon.png" data-event-click="go('title')"/>
+			<img class="crumb-icon" src="img/icon-small.png" data-event-click="go('title')"/>
 			<span class="crumb-home" data-event-click="go('title')">{{ app_name }}</span>
 			<div class="crumb-sep"></div>
 			<span class="crumb-cur">Mods</span>
@@ -207,7 +207,7 @@
 		</div>
 		<div class="band2">{{ mods_summary }}</div>
 		<div class="foot">
-			<img class="ficon" src="img/icon.png"/>
+			<img class="ficon" src="img/icon-small.png"/>
 			<div class="grow"></div>
 			<div class="hint" key="ok"><img class="gl" data-attr-src="glyph_ok"/><span>Turn on or off</span></div>
 			<div class="hint" key="back"><img class="gl" data-attr-src="glyph_back"/><span>Back</span></div>
@@ -217,7 +217,7 @@
 	<!-- ======================================================================= settings -->
 	<div class="screen settings" data-if="screen == 'settings'" data-class-leaving="leaving">
 		<div class="crumb">
-			<img class="crumb-icon" src="img/icon.png" data-event-click="go('title')"/>
+			<img class="crumb-icon" src="img/icon-small.png" data-event-click="go('title')"/>
 			<span class="crumb-home" data-event-click="go('title')">{{ app_name }}</span>
 			<div class="crumb-sep"></div>
 			<span class="crumb-cur">Settings</span>
@@ -295,14 +295,14 @@
 						<div class="rw-note">{{ shortcut_note }}</div>
 					</div>
 					<div class="v sc">
-						<img class="sc-icon" src="img/icon.png"/>
+						<img class="sc-icon" src="img/icon-small.png"/>
 						<div class="btn small-btn side" data-event-click="create_shortcut()"><span>Create</span></div>
 					</div>
 				</div>
 			</div>
 		</div>
 		<div class="foot">
-			<img class="ficon" src="img/icon.png"/>
+			<img class="ficon" src="img/icon-small.png"/>
 			<div class="grow"></div>
 			<div class="hint" key="e"><img class="gl" key="q" data-attr-src="glyph_tab_l"/><img class="gl" data-attr-src="glyph_tab_r"/><span>Section</span></div>
 			<div class="hint" key="change"><img class="gl" data-attr-src="glyph_change"/><span>Change</span></div>

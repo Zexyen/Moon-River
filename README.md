@@ -1,5 +1,8 @@
 <p align="center">
-  <img src="docs/images/moon-river-logo.svg" alt="Moon River" width="720">
+  <picture>
+    <source media="(prefers-color-scheme: light)" srcset="docs/images/moon-river-logo-light.svg">
+    <img src="docs/images/moon-river-logo.svg" alt="Moon River" width="720">
+  </picture>
 </p>
 
 <p align="center">
