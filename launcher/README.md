@@ -77,8 +77,8 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
   `Moon River.lnk` on the Windows desktop, `moon-river.desktop` in the Linux application menu and on the desktop. Its
   icon (`win32/launcher.ico`, `ui/img/icon.png`) is Moon River's crescent-over-river icon.
 - **Icon.** Settings → Display → Launcher icon switches the window's icon and the one in the screens' corners between
-  `icon*.png` and `icon-ornate*.png` (`App::use_icon`, `icon` in `config/launcher.ini`). A Linux shortcut created
-  afterwards uses it too; the program file, and so a Windows shortcut, keeps the first.
+  `icon*.png` and `icon-ornate*.png` (`App::use_icon`, `icon` in `config/launcher.ini`). A Windows or Linux
+  shortcut created afterwards uses it too (on Windows from `icon-ornate.ico`); the program file keeps the first.
 - **Input.** Mouse, keyboard (arrows, Enter, Escape) and controllers (d-pad or stick, A/Cross select, B/Circle back;
   left and right change a setting, LB/RB switch settings tabs).
 - **Test aids.** Environment variables: `MR_REPO`, `MR_SCREEN` (`title`, `setup`, `build`, `mods`, `settings`),

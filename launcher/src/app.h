@@ -107,7 +107,7 @@ private:
 	// what the screens show (the data model "mr")
 	Rml::String screen = "title";
 	bool built = false, status_bad = false;
-	std::string icon_file;             // the chosen icon: the window's and the Linux shortcut's
+	std::string icon_file;             // the chosen icon: the window's and the desktop shortcut's
 	Rml::String icon_small;            // the same for the screens' corners
 	Rml::String moon_src, shimmer_src, moon_phase_name;
 	std::time_t moon_checked_at = 0;

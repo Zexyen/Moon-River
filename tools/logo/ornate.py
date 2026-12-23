@@ -3,12 +3,13 @@
 
     python3 tools/logo/ornate.py
 
-Writes docs/images/moon-river-icon-ornate.svg and launcher/ui/img/icon-ornate*.png.
+Writes docs/images/moon-river-icon-ornate.svg and launcher/ui/img/icon-ornate*, with the Windows
+shortcut's .ico.
 """
 import math
 
-from icon import GLOW, RADIUS, crescent
-from shapes import DOCS, UI, gradient, png, points, ribbon, sparkle
+from icon import GLOW, RADIUS, crescent, write_ico
+from shapes import DOCS, UI, gradient, png, points, render, ribbon, sparkle
 
 BORDER = 16                     # its width
 DX, DY, DR = -30, -12, 162      # the dial, off centre, so that a crescent of scrollwork shows beside it
@@ -183,6 +184,8 @@ def main():
     (DOCS / "moon-river-icon-ornate.svg").write_text(ornate())
     (UI / "icon-ornate.png").write_bytes(png(ornate(), 512))
     (UI / "icon-ornate-small.png").write_bytes(png(small(), 64))
+    write_ico(UI / "icon-ornate.ico",
+              [render(ornate(), n) for n in (256, 128, 64, 48)] + [render(small(), n) for n in (32, 24, 16)])
 
 
 if __name__ == "__main__":
