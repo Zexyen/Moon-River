@@ -112,6 +112,8 @@ typedef struct {
 #define MX_FO_NO_EARLY 0x80000000u
 int mx_quadtest(void);                /* [issue 161] the fragment wave loop's variant (mx_translate.c) */
 void mx_quadtest_set(int bits);
+int mx_float_controls(void);          /* [issue 141] MR_VK_FLOAT_CONTROLS (default 1; 0 = omit SignedZeroInfNanPreserve) */
+int mx_invariant(void);               /* [issue 141] MR_VK_INVARIANT (default 1; 0 = off, 2 = also precise) */
 
 /* Returns 1 on success. out->glsl must be freed by the caller. */
 int mx_translate(const MxIn *in, MxOut *out);

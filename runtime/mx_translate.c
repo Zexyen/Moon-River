@@ -1824,6 +1824,8 @@ static void analyze(Mx *e) {
 static int g_quadtest = -1;
 int mx_quadtest(void) { if (g_quadtest < 0) g_quadtest = getenv("MR_VK_QUADTEST") ? atoi(getenv("MR_VK_QUADTEST")) & 4 : 0; return g_quadtest; }
 void mx_quadtest_set(int bits) { if (!getenv("MR_VK_QUADTEST")) g_quadtest = bits & 4; }
+int mx_float_controls(void) { static int fc = -1; if (fc < 0) { const char *e = getenv("MR_VK_FLOAT_CONTROLS"); fc = e && e[0] ? atoi(e) != 0 : 1; } return fc; }
+int mx_invariant(void) { static int inv = -1; if (inv < 0) { const char *e = getenv("MR_VK_INVARIANT"); inv = e && e[0] ? atoi(e) : 1; } return inv; }
 
 /* ---------------------------------------------------------------- whole shader */
 static const char *const k_prelude =
@@ -2022,9 +2024,12 @@ int mx_translate(const MxIn *in, MxOut *out) {
         const int vk = in->target == 1;
         const char *set0 = vk ? "set = 0, " : "", *set1 = vk ? "set = 1, " : "";
         /* [moonriver] SignedZeroInfNanPreserve: without it AMD's Windows driver may assume no NaN / Inf and fold away the isnan and
-         * zero checks that model Maxwell (FMZ, saturate, NaN compares); an Inf / NaN pixel then reaches the bloom as a white blob */
-        if (vk) emit(&h, "#version 460\n#extension GL_ARB_gpu_shader_int64 : enable\n#extension GL_EXT_texture_shadow_lod : enable\n"
-                         "#extension GL_EXT_spirv_intrinsics : require\nspirv_execution_mode(extensions = [\"SPV_KHR_float_controls\"], capabilities = [4466], 4461, 32);\n");
+         * zero checks that model Maxwell (FMZ, saturate, NaN compares); an Inf / NaN pixel then reaches the bloom as a white blob.
+         * MR_VK_FLOAT_CONTROLS=0 omits it (issue 141 diagnostic). */
+        if (vk) emit(&h, mx_float_controls()
+                         ? "#version 460\n#extension GL_ARB_gpu_shader_int64 : enable\n#extension GL_EXT_texture_shadow_lod : enable\n"
+                           "#extension GL_EXT_spirv_intrinsics : require\nspirv_execution_mode(extensions = [\"SPV_KHR_float_controls\"], capabilities = [4466], 4461, 32);\n"
+                         : "#version 460\n#extension GL_ARB_gpu_shader_int64 : enable\n#extension GL_EXT_texture_shadow_lod : enable\n");
         else
         emit(&h, "#version 460 compatibility\n#extension GL_ARB_bindless_texture : require\n#extension GL_NV_gpu_shader5 : enable\n#extension GL_ARB_gpu_shader_int64 : enable\n"
                  "#extension GL_ARB_shader_ballot : enable\n#extension GL_ARB_shader_group_vote : enable\n#extension GL_EXT_texture_shadow_lod : enable\n");
@@ -2086,8 +2091,7 @@ int mx_translate(const MxIn *in, MxOut *out) {
             {   /* The position is declared invariant (MR_VK_INVARIANT=0 off, =2 also precise): two programs that draw the same mesh,
                  * a depth pass and a colour pass with a depth test for equality, must give bit-equal depths. [issue 92] Without it,
                  * stages run as blocks in order (no dispatcher between the sums) lost a third of the goo's colour fragments on RADV. */
-                static int inv = -1;
-                if (inv < 0) inv = getenv("MR_VK_INVARIANT") ? atoi(getenv("MR_VK_INVARIANT")) : 1;
+                int inv = mx_invariant();
                 if (vk && inv) emit(&h, "invariant gl_Position;\n");
                 if (vk && inv >= 2) emit(&h, "precise gl_Position;\n");
             }
