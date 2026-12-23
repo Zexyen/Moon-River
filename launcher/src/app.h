@@ -107,6 +107,8 @@ private:
 	// what the screens show (the data model "mr")
 	Rml::String screen = "title";
 	bool built = false, status_bad = false;
+	std::string icon_file;             // the chosen icon: the window's and the desktop shortcut's
+	Rml::String icon_small;            // the same for the screens' corners
 	Rml::String moon_src, shimmer_src, moon_phase_name;
 	std::time_t moon_checked_at = 0;
 	int moon_phase_q = -1;             // quantized phase (0..999)
@@ -181,6 +183,7 @@ private:
 	void log_line(const char* fmt, ...);
 	void fail(const std::string& message);
 	bool create_window();
+	void use_icon();
 	bool create_ui();
 	void bind_model();
 	void handle(SDL_Event& ev);

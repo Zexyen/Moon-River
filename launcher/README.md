@@ -76,6 +76,9 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
   Settings → Display → Desktop shortcut writes a shortcut that does this (`create_shortcut` in `src/platform.cpp`):
   `Moon River.lnk` on the Windows desktop, `moon-river.desktop` in the Linux application menu and on the desktop. Its
   icon (`win32/launcher.ico`, `ui/img/icon.png`) is Moon River's crescent-over-river icon.
+- **Icon.** Settings → Display → Launcher icon switches the window's icon and the one in the screens' corners between
+  `icon*.png` and `icon-ornate*.png` (`App::use_icon`, `icon` in `config/launcher.ini`). A Windows or Linux
+  shortcut created afterwards uses it too (on Windows from `icon-ornate.ico`); the program file keeps the first.
 - **Input.** Mouse, keyboard (arrows, Enter, Escape) and controllers (d-pad or stick, A/Cross select, B/Circle back;
   left and right change a setting, LB/RB switch settings tabs).
 - **Test aids.** Environment variables: `MR_REPO`, `MR_SCREEN` (`title`, `setup`, `build`, `mods`, `settings`),
@@ -83,7 +86,7 @@ Windows clang + lld (`deps\llvm`). It needs only a Vulkan driver.
   `MR_INTRO=<seconds>` (with `MR_SHOT`: the title's logo at that time of its animation), `MR_NO_DIALOG` (no message box on a failed start, Windows).
 
 Fonts in `ui/fonts` (Marcellus, Source Sans 3) are under the SIL Open Font License (the `OFL-*.txt` files next to
-them). The pictures in `ui/img` (`logo.png`, `icon.png`, `icon-small.png`, `logo-intro.png`) are Moon River's own art, and the
+them). The pictures in `ui/img` (`logo.png`, `icon.png`, `icon-small.png`, `icon-ornate*.png`, `logo-intro.png`) are Moon River's own art, and the
 procedural textures (sky, live moon phase, river shimmer, progress ring and glyphs) are generated in
 `src/ui_render.cpp`. The title's logo draws itself once at start from `logo-intro.png` (`intro_frame`
 there): a new `logo.png` needs a new one.
