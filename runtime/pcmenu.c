@@ -647,7 +647,7 @@ static inline void art32_sample(const Art32 *a, float u, float v, float out[4]) 
     for (int k = 0; k < 4; k++) out[k] = e00[k] * w00 + e10[k] * w10 + e01[k] * w01 + e11[k] * w11;
 }
 
-/* Procedural 512x512 celestial lunar dial ring (inspired by icon.png's outer frame: double thin rings, 4 cardinal phase marks, star ticks) */
+/* Procedural 512x512 celestial lunar dial ring (double thin rings, 4 cardinal phase marks, star ticks) */
 static void ring_over(uint8_t *px, int N, int x, int y, Rgb c, float a) {
     if (x < 0 || y < 0 || x >= N || y >= N || a <= 0) return;
     if (a > 1) a = 1;
