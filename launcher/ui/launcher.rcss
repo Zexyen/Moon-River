@@ -103,13 +103,14 @@ body {
 @keyframes bump-r-b { 0% { transform: translateX(0); } 35% { transform: translateX(8dp); } 100% { transform: translateX(0); } }
 
 /* ---- title screen ---- */
+/* draws itself once at start (App::tick_intro) */
 .logo {
 	position: absolute;
 	left: 50%;
-	margin-left: -270dp;
-	top: 24dp;
-	width: 540dp;
-	height: 251dp;
+	margin-left: -345dp;
+	top: 70dp;
+	width: 720dp;
+	height: 143dp;
 	pointer-events: none;
 }
 

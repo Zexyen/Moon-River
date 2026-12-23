@@ -139,6 +139,8 @@ private:
 	bool leaving = false;              // a screen is on its way out (its leaving animations play); next_screen then opens
 	Rml::String next_screen;
 	double leave_at = 0;
+	bool intro = false;                // the title's logo draws itself, once per start
+	double intro_at = -1;              // when its first frame was drawn
 	int bump_count[64] = {};           // per setting row: how many changes, signed by the last one
 	bool session_changed[64] = {};     // per setting row: changed in this session (warm accent)
 	Rml::String app_name = APP_NAME;
@@ -189,6 +191,7 @@ private:
 	void tick();
 	void tick_moon(bool force = false);
 	void tick_stick();
+	void tick_intro();
 	void draw();
 	void save_shot(const char* path);
 	void rescale();

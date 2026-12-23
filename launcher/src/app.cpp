@@ -494,11 +494,16 @@ bool App::init(int argc, char** argv)
 		go(s);
 	if (const char* shot = std::getenv("MR_SHOT"); shot && shot[0])
 	{
+		if (const char* e = std::getenv("MR_INTRO"))       // test aid: the title's logo at this second of its animation
+			render->set_intro(float(std::atof(e)));
 		save_shot(shot);
 		running = false;
 	}
 	else
 	{
+		intro = returned_code < 0 && !want_play && screen == "title";   // not again when the game has just ended
+		if (intro)
+			render->set_intro(0);
 		SDL_ShowWindow(window);
 		rescale();
 	}
@@ -575,6 +580,7 @@ bool App::create_ui()
 	system = std::make_unique<SlowSystem>(window, log_file);
 	Rml::SetSystemInterface(system.get());
 	render = std::make_unique<UiRender>(gpu, window);
+	render->img = paths.ui + "/img";
 	if (!system->last_error.empty())
 	{
 		fail("the launcher's renderer cannot start: " + system->last_error);
@@ -831,7 +837,7 @@ int App::run()
 		const SDL_DisplayMode* mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(window));
 		const double frame = 1 / double(mode && mode->refresh_rate > 0 ? mode->refresh_rate : 60);
 		const int due = std::max(0, int(std::ceil((drawn_at + frame - now_seconds()) * 1000)));
-		const int wait = input || ctx->GetNextUpdateDelay() <= 0 ? due : runner.running() ? 30 : 50;
+		const int wait = input || intro || ctx->GetNextUpdateDelay() <= 0 ? due : runner.running() ? 30 : 50;
 		if (SDL_WaitEventTimeout(&ev, wait))
 		{
 			input = true;
@@ -2321,10 +2327,22 @@ void App::tick_moon(bool force)
 	model.DirtyVariable("moon_phase_name");
 }
 
+void App::tick_intro()
+{
+	if (!intro)
+		return;
+	const double now = system->GetElapsedTime();
+	if (intro_at < 0)
+		intro_at = now;
+	intro = now - intro_at < UiRender::INTRO_SECONDS;
+	render->set_intro(float(now - intro_at));
+}
+
 void App::tick()
 {
 	tick_moon(false);
 	tick_stick();
+	tick_intro();
 	if (screen == "settings")
 	{
 		int gen;
