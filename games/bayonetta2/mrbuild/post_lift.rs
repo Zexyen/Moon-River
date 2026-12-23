@@ -58,6 +58,7 @@ void recomps_ach_live_eval(Ctx *c);
 void recomps_rebind_pad(Ctx *c);
 void recomps_rebind_action(Ctx *c, int for_p1);
 void recomps_rebind_guide_entry(Ctx *c);
+void recomps_swap_jukebox(uint64_t jukebox);
 void recomps_rebind_combo_id(Ctx *c);
 void recomps_mouse_cam(Ctx *c, int site);
 uint32_t recomps_sf_override(uint64_t player, uint32_t mode);
@@ -1153,7 +1154,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
 
     // ---- 5. Menu confirm/cancel swap for hardcoded dialogs (swap_confirm) ----
     let mut nswap = 0usize;
-    for &(fn_hex, lab, bit, cmp_op, mask_addr) in SWAP_CONFIRM_SITES {
+    for &(fn_hex, lab, reg, bit, cmp_op, mask_addr) in SWAP_CONFIRM_SITES {
         let fname = file_of(fn_hex)?;
         load_file(&fname, &mut modified)?;
         let ls = modified.get_mut(&fname).unwrap();
@@ -1162,7 +1163,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         let i = (lo..hi)
             .find(|&k| ls[k].starts_with(&pfx))
             .ok_or_else(|| format!("post_lift: swap_confirm site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
-        ls[i] = patch_swap_confirm_line(lab, bit, cmp_op, mask_addr, &ls[i])?;
+        ls[i] = patch_swap_confirm_line(lab, reg, bit, cmp_op, mask_addr, &ls[i])?;
         nswap += 1;
     }
     {
@@ -1242,7 +1243,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             .ok_or_else(|| format!("post_lift: sf_gun override site L_{} not found in f_{} ({})", lab, fn_hex, fname))?;
         ls[i] = patch_sf_override_line(lab, &ls[i])?;
     }
-    for (sites, tag) in [(MODEL_LOD_SITES, "model_lod"), (MASH_SITES, "mash")] {
+    for (sites, tag) in [(MODEL_LOD_SITES, "model_lod"), (MASH_SITES, "mash"), (SWAP_JUKEBOX_SITES, "swap_confirm")] {
         for &(fn_hex, lab, body, hook, after) in sites {
             let fname = file_of(fn_hex)?;
             load_file(&fname, &mut modified)?;
@@ -1287,7 +1288,7 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         rl_files,
         nsmooth,
         nuw,
-        nswap,
+        nswap + SWAP_JUKEBOX_SITES.len(),
         nach,
         nrebind,
         MOUSE_CAM_SITES.len(),
@@ -1561,23 +1562,29 @@ fn patch_ach_live_line(lab: &str, store: &str, old: &str) -> Result<String, Stri
 ///   - f_71007c649c: Muspelheim & Gates of Hell teleporter Yes/No dialog
 ///   - f_7100b7a29c: Chapter 1 Gates of Hell telephone Yes/No dialog
 ///   - f_7100b7a624: Chapter 1 Gates of Hell telephone notice dialog
-const SWAP_CONFIRM_SITES: &[(&str, &str, u32, &str, u64)] = &[
-    ("71007c649c", "71007c65a0", 5, "!=", 0x71018e4814), // portal dialog cancel
-    ("71007c649c", "71007c65f8", 4, "==", 0x71018e4810), // portal dialog confirm
-    ("7100b7a29c", "7100b7a46c", 5, "!=", 0x71018e4814), // telephone dialog cancel
-    ("7100b7a29c", "7100b7a4d0", 4, "==", 0x71018e4810), // telephone dialog confirm
-    ("7100b7a624", "7100b7a768", 4, "==", 0x71018e4810), // telephone notice confirm
+///   - f_7100b6dda0 / f_7100b6e7d8: Gallery Sound Jukebox Back / Play (issue #156: Back looks at the confirm mask first
+///     and stops, so with the masks swapped neither button left the screen)
+/// (function, label, register, bit, comparison, mask address)
+const SWAP_CONFIRM_SITES: &[(&str, &str, u32, u32, &str, u64)] = &[
+    ("71007c649c", "71007c65a0", 8, 5, "!=", 0x71018e4814), // portal dialog cancel
+    ("71007c649c", "71007c65f8", 8, 4, "==", 0x71018e4810), // portal dialog confirm
+    ("7100b7a29c", "7100b7a46c", 8, 5, "!=", 0x71018e4814), // telephone dialog cancel
+    ("7100b7a29c", "7100b7a4d0", 8, 4, "==", 0x71018e4810), // telephone dialog confirm
+    ("7100b7a624", "7100b7a768", 8, 4, "==", 0x71018e4810), // telephone notice confirm
+    ("7100b6dda0", "7100b6dde4", 8, 5, "!=", 0x71018e4814), // jukebox back
+    ("7100b6e7d8", "7100b6e82c", 9, 4, "!=", 0x71018e4810), // jukebox play
 ];
 
 fn patch_swap_confirm_line(
     lab: &str,
+    reg: u32,
     bit: u32,
     cmp_op: &str,
     mask_addr: u64,
     old: &str,
 ) -> Result<String, String> {
-    let orig_pfx = format!("L_{}: if (((c->x[8] >> {}) & 1) {} 0) ", lab, bit, cmp_op);
-    let patched_pfx = format!("L_{}: if (((uint32_t)c->x[8] & rd32(0x{:x}ULL)) {} 0) ", lab, mask_addr, cmp_op);
+    let orig_pfx = format!("L_{}: if (((c->x[{}] >> {}) & 1) {} 0) ", lab, reg, bit, cmp_op);
+    let patched_pfx = format!("L_{}: if (((uint32_t)c->x[{}] & rd32(0x{:x}ULL)) {} 0) ", lab, reg, mask_addr, cmp_op);
     let rest = old
         .strip_prefix(&orig_pfx)
         .or_else(|| old.strip_prefix(&patched_pfx))
@@ -1604,6 +1611,16 @@ fn patch_swap_combo_back_line(old: &str) -> Result<String, String> {
         Err(format!("post_lift: unexpected swap_confirm line at L_{}: {}", SWAP_COMBO_BACK_SITE.1, old))
     }
 }
+
+/// The jukebox's Play button picture is a fixed Pro A in its layout: the hook keeps it on the confirm button
+/// (x0 the jukebox, every frame it is on screen; issue #156).
+const SWAP_JUKEBOX_SITES: &[(&str, &str, &str, &str, bool)] = &[(
+    "7100b6e7d8",
+    "7100b6e7f4",
+    "c->x[19] = (uint64_t)(0ULL | c->x[0]);",
+    "recomps_swap_jukebox(c->x[0]);",
+    false,
+)];
 
 const UW_WIDTH_LAB: &str = "7100dc1e40";
 const UW_BUFFERS_LABS: &[&str] = &["710097b9fc", "710097ba0c", "710097cba0", "710097d29c", "7100ed19d8"];
@@ -1792,10 +1809,11 @@ mod tests {
     }
 
     #[test]
-    fn swap_confirm_patch_all_5_sites_and_idempotent() {
+    fn swap_confirm_patch_all_sites_and_idempotent() {
         let cases = [
             (
                 "71007c65a0",
+                8,
                 5,
                 "!=",
                 0x71018e4814u64,
@@ -1804,6 +1822,7 @@ mod tests {
             ),
             (
                 "71007c65f8",
+                8,
                 4,
                 "==",
                 0x71018e4810u64,
@@ -1812,6 +1831,7 @@ mod tests {
             ),
             (
                 "7100b7a46c",
+                8,
                 5,
                 "!=",
                 0x71018e4814u64,
@@ -1820,6 +1840,7 @@ mod tests {
             ),
             (
                 "7100b7a4d0",
+                8,
                 4,
                 "==",
                 0x71018e4810u64,
@@ -1828,20 +1849,39 @@ mod tests {
             ),
             (
                 "7100b7a768",
+                8,
                 4,
                 "==",
                 0x71018e4810u64,
                 "L_7100b7a768: if (((c->x[8] >> 4) & 1) == 0) goto L_7100b7aa04;",
                 "L_7100b7a768: if (((uint32_t)c->x[8] & rd32(0x71018e4810ULL)) == 0) goto L_7100b7aa04;   /* [swap_confirm] */",
             ),
+            (
+                "7100b6dde4",
+                8,
+                5,
+                "!=",
+                0x71018e4814u64,
+                "L_7100b6dde4: if (((c->x[8] >> 5) & 1) != 0) goto L_7100b6de14;",
+                "L_7100b6dde4: if (((uint32_t)c->x[8] & rd32(0x71018e4814ULL)) != 0) goto L_7100b6de14;   /* [swap_confirm] */",
+            ),
+            (
+                "7100b6e82c",
+                9,
+                4,
+                "!=",
+                0x71018e4810u64,
+                "L_7100b6e82c: if (((c->x[9] >> 4) & 1) != 0) goto L_7100b6ea90;",
+                "L_7100b6e82c: if (((uint32_t)c->x[9] & rd32(0x71018e4810ULL)) != 0) goto L_7100b6ea90;   /* [swap_confirm] */",
+            ),
         ];
         assert_eq!(cases.len(), SWAP_CONFIRM_SITES.len());
-        for (idx, (lab, bit, cmp_op, mask_addr, input, expected)) in cases.iter().enumerate() {
-            let (_, s_lab, s_bit, s_cmp, s_mask) = SWAP_CONFIRM_SITES[idx];
-            assert_eq!((s_lab, s_bit, s_cmp, s_mask), (*lab, *bit, *cmp_op, *mask_addr));
-            let out = patch_swap_confirm_line(lab, *bit, cmp_op, *mask_addr, input).unwrap();
+        for (idx, (lab, reg, bit, cmp_op, mask_addr, input, expected)) in cases.iter().enumerate() {
+            let (_, s_lab, s_reg, s_bit, s_cmp, s_mask) = SWAP_CONFIRM_SITES[idx];
+            assert_eq!((s_lab, s_reg, s_bit, s_cmp, s_mask), (*lab, *reg, *bit, *cmp_op, *mask_addr));
+            let out = patch_swap_confirm_line(lab, *reg, *bit, cmp_op, *mask_addr, input).unwrap();
             assert_eq!(out, *expected);
-            assert_eq!(patch_swap_confirm_line(lab, *bit, cmp_op, *mask_addr, &out).unwrap(), out);
+            assert_eq!(patch_swap_confirm_line(lab, *reg, *bit, cmp_op, *mask_addr, &out).unwrap(), out);
         }
     }
 
@@ -1854,9 +1894,19 @@ mod tests {
     }
 
     #[test]
+    fn swap_jukebox_patch_site_and_idempotent() {
+        for &(_, lab, body, hook, after) in SWAP_JUKEBOX_SITES {
+            let out = patch_hook_line(lab, body, hook, after, "swap_confirm", &format!("L_{}: {}", lab, body)).unwrap();
+            assert_eq!(out, format!("L_{}: {} {}   /* [swap_confirm] */", lab, hook, body));
+            assert_eq!(patch_hook_line(lab, body, hook, after, "swap_confirm", &out).unwrap(), out);
+        }
+    }
+
+    #[test]
     fn swap_confirm_patch_rejects_unexpected_lines() {
         assert!(patch_swap_confirm_line(
             "71007c65a0",
+            8,
             5,
             "!=",
             0x71018e4814,
@@ -1865,6 +1915,7 @@ mod tests {
         .is_err());
         assert!(patch_swap_confirm_line(
             "71007c65f8",
+            8,
             4,
             "==",
             0x71018e4810,
@@ -1873,6 +1924,7 @@ mod tests {
         .is_err());
         assert!(patch_swap_confirm_line(
             "7100b7a768",
+            8,
             4,
             "==",
             0x71018e4810,

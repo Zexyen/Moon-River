@@ -1145,13 +1145,37 @@ void recomps_rebind_action(Ctx *c, int for_p1) {
     c->x[0] = rd32(save + 36ULL + (uint64_t)act * 4ULL);
 }
 
+/* prompts.c prompts_menu_swap_tick: the menus' confirm mask is Pro B while swap_confirm is in force */
+static int swap_confirm_on(void) { return rd32(0x71018e4810ULL) == 0x20u; }
+
+/* The Sound Jukebox's Play button (issue #156): its picture is a fixed btn_002 (A) of core_sys_btn in the panel's layout.
+ * jukebox + 24 the panel; panel + 184 / 192 its parts (0x410 bytes each) and their number; part + 976 the part's sprite,
+ * + 72 its atlas hash, + 80 the picture asked for. Repeat is Y and Pause X, so no other part is A or B. */
+void recomps_swap_jukebox(uint64_t jukebox) {
+    uint64_t panel = rd64(jukebox + 24ULL), parts = panel ? rd64(panel + 184ULL) : 0;
+    if (!parts) return;
+    uint32_t want = swap_confirm_on() ? 0x0e69c8e4u : 0x1760995eu, n = rd32(panel + 192ULL);     /* btn_001 (B) : btn_002 (A) */
+    for (uint32_t i = 0; i < n; i++) {
+        uint64_t spr = rd64(parts + i * 0x410ULL + 976ULL);
+        if (!spr || rd64(spr) != 0x710181e2d8ULL || rd32(spr + 72ULL) != 0x79c096fau) continue;
+        uint32_t pic = rd32(spr + 80ULL);
+        if (pic != want && (pic == 0x1760995eu || pic == 0x0e69c8e4u)) wr32(spr + 80ULL, want);
+    }
+}
+
 /* Called at entry to f_7100bd1b0c (inline button-prompt table lookup):
  *   - Dynamic gameplay IDs 102/113/114/115 (Lock-On, Umbran Climax, Dodge, Weapon Set) always remap;
  *   - Fixed gameplay IDs (2..9, 13..16, 18, 20, 21, 22) remap during gameplay while menu buttons
- *     (and IDs 0 Confirm / 1 Cancel everywhere) stay untouched. */
+ *     (and IDs 0 Confirm / 1 Cancel everywhere) stay untouched;
+ *   - the Gallery's OK / Return texts name the fixed IDs 3 A / 2 B while its input reads the confirm / cancel masks, so
+ *     they follow swap_confirm there (issue #156). Elsewhere 2 and 3 can mean the real button. */
 void recomps_rebind_guide_entry(Ctx *c) {
-    if (!game_rebind_on) return;
     uint32_t id = (uint32_t)c->x[0];
+    if ((id == 2u || id == 3u) && swap_confirm_on()) {
+        uint64_t rm = rd64(0x71018669e8ULL);
+        if (rm && rd32(rm + 44ULL) == 0xf20u) { c->x[0] = id ^ 1u; return; }     /* room f20: the Gallery */
+    }
+    if (!game_rebind_on) return;
     if (id == 102u) id = 9u;
     else if (id == 113u) id = 8u;
     else if (id == 114u) id = 7u;
