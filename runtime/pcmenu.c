@@ -26,6 +26,7 @@
  * The main page has two tabs at the right of the header, Graphics and Controls (button_prompts, swap_confirm, deadzone and the two pages' rows;
  * Quit on both): L / R on the pad, Q / E on the keyboard or a click change tab. Every row has one size, and a page with more
  * rows than fit scrolls with the chosen one (a bar at the right shows where; the mouse wheel, or a press or drag on the bar).
+ * Quit does not scroll: it stays at the bottom of both tabs (row_scrolls; issue #163).
  * Test aids: MR_PCMENU_SHOT=<folder> (nvn_vk_pcmenu.c), MR_PCMENU_OPEN=<seconds> opens it that long after the first pad
  * read (for scripted runs without keys), MR_PCMENU_LOG=1 logs each input step. */
 #include <windows.h>
@@ -308,6 +309,7 @@ __attribute__((constructor)) static void pcmenu_env(void) {
 static int row_page(int i) { int a = k_rows[i].apply; return a >= A_MP_LIVE ? 3 : a >= A_KB_RESET ? 2 : a >= A_PRESET ? 1 : 0; }
 static int row_sec(int i) { int a = k_rows[i].apply; if (a == A_QUIT) return -1; if (a == A_PAGE && k_rows[i].slot == 3) return 0; return a == A_PROMPTS || a == A_MENU_SWAP || a == A_MASH || a == A_DEADZONE || a == A_RUMBLE || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
 static int row_on(int i) { return g_shown[i] && g_page == row_page(i) && (g_page || row_sec(i) < 0 || row_sec(i) == g_sec) && (strncmp(k_rows[i].key, "hdr_", 4) || nvn_vk_hdr_on() || (!strcmp(k_rows[i].key, "hdr_format") && gfx_options()->hdr_scrgb)); }      /* HDR's format, brightness and gamma rows: while the picture goes out as HDR (the format also while scRGB is picked: a driver without it leaves the picture SDR, and this row is the way back to HDR10) */
+static int row_scrolls(int i) { return row_on(i) && k_rows[i].apply != A_QUIT; }      /* a row of the scrolling list; Quit is pinned below it */
 static int row_count(int i) { if (k_rows[i].apply == A_BIND) return 16; if (k_rows[i].apply == A_KB) return 2; int n = 0; while (n < ROW_VALUES && k_rows[i].val[n]) n++; return n; }
 static int find_val(int i, const char *v) {
     for (int k = 0; k < row_count(i); k++) {
@@ -400,11 +402,12 @@ static void binds_load(void) {
 static void scroll_ensure(int max_vis) {
     int nshow = 0, sel_idx = 0;
     for (int i = 0; i < NROW; i++) {
-        if (!row_on(i)) continue;
+        if (!row_scrolls(i)) continue;
         if (i == g_sel) sel_idx = nshow;
         nshow++;
     }
     if (nshow <= max_vis) { g_scroll = 0; return; }
+    if (!row_scrolls(g_sel)) sel_idx = g_scroll;           /* Quit chosen: the list stays where it is */
     if (sel_idx < g_scroll) g_scroll = sel_idx;
     if (sel_idx >= g_scroll + max_vis) g_scroll = sel_idx - max_vis + 1;
     if (g_scroll < 0) g_scroll = 0;
@@ -1303,7 +1306,7 @@ static void draw_panel_words(int W, int H, float s) {
     float edge, pw, moon[3];
     panel_geom(W, H, s, &edge, &pw, moon);
     int nshow = 0;
-    for (int i = 0; i < NROW; i++) nshow += row_on(i);
+    for (int i = 0; i < NROW; i++) nshow += row_scrolls(i);
     float pad = 42 * s, cx0 = edge + pad, cx1 = W - pad, cw = cx1 - cx0;
 
     /* ---- Header breadcrumb (Moon River — PC Settings, PC Settings — Controller, or PC Settings — Keyboard & Mouse) ---- */
@@ -1341,7 +1344,7 @@ static void draw_panel_words(int W, int H, float s) {
     float band_y = H - 116 * s, foot_y = H - 58 * s;
     float top = g_page == 2 ? 94 * s : 76 * s, avail = band_y - (g_page == 2 ? 24 : 22) * s - top;
     float rowh = 34 * s, rpx = 18 * s, vpx = 15.5f * s;   /* one row size on every page: a longer page scrolls (the main page's 28 rows of issue 36 had shrunk to 18) */
-    int max_vis = (int)(avail / rowh);
+    int max_vis = (int)(avail / rowh) - !g_page;          /* the main page's last place is Quit's */
     if (max_vis < 1) max_vis = 1;
     g_vis = max_vis;
     scroll_ensure(max_vis);                                /* (rows that come and go, HDR's: clamped again) */
@@ -1360,13 +1363,18 @@ static void draw_panel_words(int W, int H, float s) {
     /* Top border hairline of the rows list (launcher .rows border-top: #6fe6ff38) */
     rect((int)cx0, (int)top, (int)cw, 1, C_CYAN, 0.24f);
     g_row_h = (int)rowh;
-    int y = (int)top + 1, vis_idx = 0;
+    int y = (int)top + 1, vis_idx = 0, quit_y = y + max_vis * (int)rowh, list_end = 0;
     for (int i = 0; i < NROW; i++) {
         g_row_y[i] = -1;
         g_pill_x0[i][0] = g_pill_x1[i][0] = g_pill_x0[i][1] = g_pill_x1[i][1] = -1;
         if (!row_on(i)) continue;
-        int idx = vis_idx++;
-        if (idx < g_scroll || idx >= g_scroll + max_vis) continue;
+        if (row_scrolls(i)) {
+            int idx = vis_idx++;
+            if (idx < g_scroll || idx >= g_scroll + max_vis) continue;
+        } else {
+            list_end = y; y = quit_y;
+            rect((int)cx0, y - 1, (int)cw, 1, C_CYAN, 0.24f);
+        }
         g_row_y[i] = y;
         g_row_x0[i] = (int)cx0; g_row_x1[i] = (int)cx1;
         float vx1 = cx1 - 12 * s, vx0 = vx1 - (g_page == 2 ? 312 : g_page == 1 ? 248 : 260) * s;
@@ -1460,7 +1468,7 @@ static void draw_panel_words(int W, int H, float s) {
     g_bar_n = 0;
     if (nshow > max_vis) {
         int sbx = (int)(cx1 + 10 * s), sbw = (int)(3 * s + 0.5f); if (sbw < 2) sbw = 2;
-        int sby = (int)top + 2, sbh = y - sby - 2;
+        int sby = (int)top + 2, sbh = (list_end ? list_end : y) - sby - 2;
         if (sbh > 8) {
             rect(sbx, sby, sbw, sbh, C_CYAN, 0.14f);
             int th = (int)((float)sbh * max_vis / nshow + 0.5f); if (th < (int)(22 * s)) th = (int)(22 * s);
@@ -2131,14 +2139,14 @@ static DWORD WINAPI menu_thread(LPVOID arg) {
         if (tab && !prev_tab && g_page == 0) { sec_go(!g_sec); g_ver++; }
         if (wheel) {
             int nshow = 0;
-            for (int i = 0; i < NROW; i++) nshow += row_on(i);
+            for (int i = 0; i < NROW; i++) nshow += row_scrolls(i);
             if (nshow > g_vis) {
                 g_scroll -= wheel * 2;
                 if (g_scroll < 0) g_scroll = 0;
                 if (g_scroll > nshow - g_vis) g_scroll = nshow - g_vis;
-                int idx = 0, first_v = -1, last_v = -1, sel_v = 0;
+                int idx = 0, first_v = -1, last_v = -1, sel_v = !row_scrolls(g_sel);
                 for (int i = 0; i < NROW; i++) {
-                    if (!row_on(i)) continue;
+                    if (!row_scrolls(i)) continue;
                     if (idx >= g_scroll && idx < g_scroll + g_vis) {
                         if (first_v < 0) first_v = i;
                         last_v = i;
@@ -2180,7 +2188,7 @@ static DWORD WINAPI menu_thread(LPVOID arg) {
                     }
                 }
             if (md && g_bar_n && px >= g_bar[0] && px < g_bar[0] + g_bar[2] && py >= g_bar[1] && py < g_bar[1] + g_bar[3]) {      /* a press or a drag on the scroll bar: the row at that height */
-                for (int i = 0, o = 0, want = (py - g_bar[1]) * g_bar_n / g_bar[3]; i < NROW; i++) if (row_on(i) && o++ == want) g_sel = i;
+                for (int i = 0, o = 0, want = (py - g_bar[1]) * g_bar_n / g_bar[3]; i < NROW; i++) if (row_scrolls(i) && o++ == want) g_sel = i;
                 if (g_sel != was_sel) { g_quit_ask = 0; g_kb_reset_ask = 0; }
                 scroll_ensure(g_vis);
             }

@@ -20,7 +20,8 @@ void display_vsync_apply(void) { g_vsync_applied++; }
 int display_window_apply(void) { g_win_applied++; return 1; }
 void display_quit(void) {}
 void display_mouse_want(int on) { (void)on; }
-int display_mouse_wheel_take(void) { return 0; }
+static volatile LONG g_wheel;
+int display_mouse_wheel_take(void) { return (int)InterlockedExchange(&g_wheel, 0); }
 static char g_clip[128];
 static int g_mp_inited_stub, g_mp_applied, g_mp_invited, g_mp_left;
 static char g_mp_code_stub[32] = "MR-TEST1234";
@@ -329,13 +330,20 @@ int main(int argc, char **argv) {
         panel(dir, "pcmenu_tab_controls_1280x720", 1280, 720);
         row_h0 = g_row_h;
         assert(g_scroll == 0 && !g_bar_n);
+        int quit_y = g_row_y[qr];                          /* Quit: the same place on both tabs, wherever the list is (issue #163) */
+        assert(quit_y == g_row_y[bp] + g_vis * g_row_h);
         sec_go(0); assert(g_sec == 0 && g_sel == wr);
-        g_sel = qr; g_ver++;
+        g_sel = row_of("mp_page"); g_ver++;                 /* the list's last row */
         panel(dir, "pcmenu_scroll_1280x720", 1280, 720);
-        assert(g_row_h == row_h0 && g_scroll > 0 && g_row_y[wr] < 0 && g_row_y[qr] >= 0 && g_bar_n > g_vis);
+        assert(g_row_h == row_h0 && g_scroll == g_bar_n - g_vis && g_row_y[wr] < 0 && g_row_y[qr] == quit_y && g_bar_n > g_vis);
+        assert(g_row_y[g_sel] == quit_y - g_row_h);
+        int sc0 = g_scroll;
+        g_sel = qr; g_ver++;
+        panel(dir, "pcmenu_quit_1280x720", 1280, 720);
+        assert(g_scroll == sc0 && g_row_y[qr] == quit_y);  /* choosing Quit does not move the list */
         g_sel = wr; g_ver++;
         panel(dir, "pcmenu_1280x720", 1280, 720);
-        assert(g_scroll == 0);
+        assert(g_scroll == 0 && g_row_y[qr] == quit_y);
         /* HDR on: its format, white, peak and gamma rows appear on the Graphics tab, and the list still scrolls to them */
         int hr = row_of("hdr"), hf = row_of("hdr_format"), hg = row_of("hdr_gamma");
         assert(hf == hr + 1 && hg >= 0 && row_on(hr) && !row_on(hf) && !row_on(hg));
@@ -346,6 +354,10 @@ int main(int argc, char **argv) {
         assert(g_row_y[hg] >= 0 && g_row_h == row_h0);
         change(hf, 1, 0); assert(gfx_options()->hdr_scrgb == 1 && !row_restart(hf));
         set_value(hf, 0); assert(gfx_options()->hdr_scrgb == 0);
+        g_sel = qr; scroll_ensure(g_vis); sc0 = g_scroll;  /* the wheel with Quit chosen: the list moves, Quit stays chosen */
+        InterlockedExchange(&g_wheel, 1); Sleep(80);
+        assert(g_scroll == sc0 - 2 && g_sel == qr);
+        g_sel = hg; scroll_ensure(g_vis); g_ver++;
         Sleep(60);                                         /* the menu's thread sees HDR go off: the chosen row steps back to a shown one */
         g_hdr_on = 0; Sleep(80);
         assert(row_on(g_sel) && g_sel == hr);
