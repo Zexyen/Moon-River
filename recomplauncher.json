@@ -511,6 +511,15 @@
       "defaults": { "general/mash_assist": "off" }
     },
     {
+      "id": "dpad_weapon_sets", "label": "D-pad weapon sets", "group": "Controls", "in": "controllers",
+      "help": "Hold a D-pad direction to store the weapons you are using, tap it to load them into your other weapon set. The D-pad's items and taunts are off meanwhile.",
+      "choices": [
+        { "label": "Off", "set": { "general/dpad_weapon_sets": "off" } },
+        { "label": "On", "set": { "general/dpad_weapon_sets": "on" } }
+      ],
+      "defaults": { "general/dpad_weapon_sets": "off" }
+    },
+    {
       "id": "deadzone", "label": "Stick dead zone", "group": "Controls", "in": "controllers",
       "help": "How far a stick moves before the game sees it, both sticks. Raise it if a stick moves the character or the camera on its own.",
       "choices": [

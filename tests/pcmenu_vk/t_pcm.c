@@ -34,6 +34,8 @@ int nnpad_menu_swap_set(const char *v) { (void)v; return 1; }
 int nnpad_menu_swapped(void) { return 0; }
 int nnpad_mash_assist(void) { return 0; }
 int nnpad_mash_assist_set(const char *v) { (void)v; return 1; }
+int nnpad_dpad_weapons(int pair[4]) { (void)pair; return 0; }
+int nnpad_dpad_weapons_set(const char *v) { (void)v; return 1; }
 const char *nnpad_deadzone_setting(void) { return "0.10"; }
 int nnpad_deadzone_set(const char *v) { (void)v; return 1; }
 const char *nnpad_rumble_setting(void) { return "1.00"; }

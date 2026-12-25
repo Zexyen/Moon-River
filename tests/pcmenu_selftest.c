@@ -56,6 +56,9 @@ int nnpad_menu_swapped(void) { return !strcmp(g_menu_swap, "on"); }
 static int g_mash;
 int nnpad_mash_assist(void) { return g_mash; }
 int nnpad_mash_assist_set(const char *val) { g_mash = !strcmp(val, "on"); return 1; }
+static int g_dpadw;
+int nnpad_dpad_weapons(int pair[4]) { (void)pair; return g_dpadw; }
+int nnpad_dpad_weapons_set(const char *val) { g_dpadw = !strcmp(val, "on"); return 1; }
 static const char *g_deadzone = "0.10";
 const char *nnpad_deadzone_setting(void) { return g_deadzone; }
 int nnpad_deadzone_set(const char *val) { g_deadzone = val; return 1; }
@@ -493,8 +496,17 @@ int main(int argc, char **argv) {
         assert(pcmenu_panel_size(1920, 1080, r2, &g3) == 2 && g3 != g2 && r2[0] > r[0] && r2[0] + r2[2] <= 1920);
         free(px); free(px2);
         pcmenu_perf(59, 16.67, 60); assert(!strcmp(g_perf, "119(59) fps  16.7 ms"));      /* frame generation: on screen (the game's own) */
+        /* a message (issue #162) takes the numbers' place, then they come back; without the overlay it goes away */
+        unsigned g4 = 0, g5 = 0;
+        assert(pcmenu_panel_size(1920, 1080, r, &g3) == 2);
+        pcmenu_toast("D-pad Up is empty: hold it to store your weapons");
+        assert(pcmenu_panel_size(1920, 1080, r2, &g4) == 2 && g4 != g3 && r2[2] > r[2]);
+        g_toast_until = 0;
+        assert(pcmenu_panel_size(1920, 1080, r2, &g5) == 2 && g5 != g4 && r2[2] == r[2]);
         assert(gfx_option_set("frame_time_overlay", "off") && gfx_options()->overlay == 0);
         assert(pcmenu_kind() == 0 && !pcmenu_panel_size(1920, 1080, r2, &g3));
+        pcmenu_toast("Weapons stored on D-pad Up"); assert(pcmenu_kind() == 2 && pcmenu_panel_size(1920, 1080, r2, &g3) == 2);
+        g_toast_until = 0; assert(pcmenu_kind() == 0);
     }
     /* a new version over a player's file: its comments and keys, the player's values and keys, the old file kept */
     char old[320], bak[330];

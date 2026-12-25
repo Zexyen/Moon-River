@@ -20,6 +20,9 @@ int  nnpad_prompts_by_letter(void);             /* [Recomps#1] finding 148: play
 int  nnpad_menu_swapped(void);                  /* [moonriver] [general] swap_confirm, for the device in use: menus confirm with the bottom button, back with the right one */
 int  nnpad_mash_assist(void);                   /* [moonriver] [general] mash_assist on? (issue #140) */
 int  nnpad_mash_assist_set(const char *val);    /* on / off, written and applied at once */
+int  nnpad_dpad_weapons(int pair[4]);           /* [moonriver] [general] dpad_weapon_sets on? and the stored pairs (issue #162; NULL: only on?) */
+int  nnpad_dpad_weapons_set(const char *val);
+int  nnpad_dpad_pair_set(int dir, int pair);
 const char *nnpad_deadzone_setting(void);       /* [moonriver] [general] deadzone as written ("0.10"); set: 0.00..0.90, written and applied at once */
 int  nnpad_deadzone_set(const char *val);
 const char *nnpad_rumble_setting(void);         /* [moonriver] [general] rumble_strength as written ("1.00"; "0.00" when rumble = off); set: 0.00..2.00, written and applied at once */

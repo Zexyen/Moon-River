@@ -14,6 +14,7 @@
 #include "game_shim.c"
 #include "rebind.h"
 #include "mash_assist.h"
+#include "dpad_weapons.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1078,9 +1079,110 @@ static void mash_tick(uint64_t pad) {
     for (uint64_t i = 0; i < 4; i++) if (rd32(pad + i * 4ULL) != w[i]) wr32(pad + i * 4ULL, w[i]);
 }
 
+/* [moonriver] D-pad weapon sets (issue #162, runtime/dpad_weapons.h; [general] dpad_weapon_sets of controllers.ini, off by
+ * default). The game has two sets (0 A, 1 B), so a stored pair replaces the one not in use and the game's own swap brings it out.
+ *   save + 0xa3a0 + set * 8 + slot * 4: the weapon ids (slot 0 hands, 1 feet); + 0xa3d0 / + 0xa3d4 the set in use / asked for,
+ *   as player + 10592 / + 10596 (2 in cutscenes); + 0xa46c the weapons owned, one bit an id, the highest bit first.
+ *   [0x710186d0c8] the weapon files' loader (f_7100b15f0c, every frame): 1 = request the files of the four ids, 3 = all there
+ *   (f_7100b17688 polls); [0x710186d078], [0x710186d080] the files it holds: + 8 the ids, + 16 room, + 20 how many.
+ *   f_71000179a4 / f_7100010338 take the weapon models away / make them from the ids, f_7100af4738 renews the weapon tables.
+ * The weapons book (f_7100b49d58) takes the old weapons away before it loads. Here the new files come first (files are
+ * counted, so both can be held), and the models change within one frame: she is never without weapons. */
+__declspec(dllexport) volatile int game_dpad_weapons, game_dpad_pair[4] = {-1, -1, -1, -1}, game_dpad_event;
+static uint64_t dpad_call(Ctx *c, uint64_t f, uint64_t a0, uint64_t a1, uint64_t a2) {
+    Ctx save = *c;
+    c->x[0] = a0; c->x[1] = a1; c->x[2] = a2; c->x[30] = 0;
+    call_indirect(c, f);
+    uint64_t r = c->x[0];
+    *c = save;
+    return r;
+}
+/* story play with Bayonetta or Jeanne: as f_7100b493b0, which opens the weapons book (never in Tag Climax) */
+static int dpad_mode_ok(Ctx *c, uint64_t save) {
+    uint64_t m = rd64(0x7101866920ULL), q = rd64(0x7101866960ULL);
+    if (!m || !q || (rd32(m + 16ULL) | 2u) == 2u || rd32(q) || (rd32(q + 12ULL) & 0x80000000u)) return 0;
+    if ((rd32(rd64(0x71018668e0ULL) + 4ULL) & 0xa00000u) == 0x200000u) return 0;
+    return ((uint32_t)dpad_call(c, 0x7100d933acULL, save, 0, 0) & ~1u) != 2u;
+}
+/* may her weapons change this frame: the game's own test for the weapons book, f_7100098e10 (alive, no scripted move, free to
+ * act), or the same without "free to act" in a combo (its attacks, 0x6c..0x6e and 0x8d), which the change then ends */
+static int dpad_may_change(Ctx *c, uint64_t pl) {
+    uint64_t st = rd64(0x71018668e0ULL);
+    if (!rebind_gameplay_focus() || rd32(pl + 10592ULL) > 1u || rd32(pl + 10592ULL) != rd32(pl + 10596ULL)) return 0;
+    if ((uint32_t)dpad_call(c, 0x7100098e10ULL, pl, 0, 0)) return 1;
+    uint32_t act = rd32(pl + 1384ULL);
+    return ((act >= 0x6cu && act <= 0x6eu) || act == 0x8du) && (int32_t)rd32(pl + 1524ULL) > 0 && !rd32(pl + 0x4ef4ULL) &&
+           !rd32(pl + 1872ULL) && !rd32(pl + 0xee58ULL) && !rd32(pl + 0xeec0ULL) && !(rd32(st) & 0xc5000000u) && !(rd8(st + 18ULL) & 0x20u);
+}
+static int dpad_owned(uint64_t save, uint32_t id) { return (rd32(save + 0xa46cULL + (id >> 5) * 4ULL) & (0x80000000u >> (id & 31u))) != 0; }
+static void dpad_tell(int kind, int dir, uint32_t set, uint32_t pair) { game_dpad_event = kind | dir << 4 | (int)set << 6 | (int)(pair & 0xffffu) << 8; }
+
+static void dpad_tick(Ctx *c, uint64_t pad) {
+    static DpadWeapons s;
+    static int want = -1, phase;                            /* the direction tapped; 0 idle, 1 loading, 2 the old files still to give back */
+    static long long want_ns;
+    static uint32_t files[2][64], nfiles[2], frames;
+    static uint64_t who;
+    static const uint64_t list_at[2] = {0x710186d078ULL, 0x710186d080ULL};
+    uint64_t save = rd64(0x71018668d0ULL), pm = rd64(0x71018668f8ULL), pl = pm ? rd64(pm + 48ULL) : 0, ld = rd64(0x710186d0c8ULL);
+    long long now = uncap_now_ns();
+
+    if (phase == 1) {
+        if (!pl || pl != who) phase = 2, frames = 0;        /* she is gone (another room, the title) */
+        else if (rd32(ld) == 2u) dpad_call(c, 0x7100b17688ULL, 0, 0, 0);
+        else if (rd32(ld) != 1u && rd32(ld) != 3u) phase = 2, frames = 0;                    /* the weapons book took over: it makes the models itself */
+        if (phase == 1 && rd32(ld) == 3u && dpad_may_change(c, pl)) {
+            dpad_call(c, 0x71000179a4ULL, pl, 0, 0);
+            dpad_call(c, 0x7100af4738ULL, rd64(0x7101866950ULL), 0, 0);
+            dpad_call(c, 0x7100010338ULL, pl, 0, 0);
+            phase = 2; frames = 0;
+        }
+    } else if (phase == 2 && ++frames >= 8u) {              /* the frames in flight may still draw the old models */
+        for (int k = 0; k < 2; k++)
+            for (uint32_t i = 0; i < nfiles[k]; i++) dpad_call(c, 0x7100956ae8ULL, rd64(0x7101867dd8ULL), files[k][i], 0);
+        phase = 0;
+    }
+
+    int live = game_dpad_weapons && pl && save && ld && rebind_gameplay_focus() && rd32(pl + 10592ULL) <= 1u && (int32_t)rd32(pl + 1524ULL) > 0 && dpad_mode_ok(c, save);
+    int ev = dpad_weapons_step(&s, live, now, rd32(pad));
+    if (!live) { want = -1; return; }
+    for (uint64_t i = 0; i < 4; i++) { uint32_t w = rd32(pad + i * 4ULL); if (w & DPAD_PAD_BITS) wr32(pad + i * 4ULL, w & ~DPAD_PAD_BITS); }
+
+    uint32_t set = rd32(save + 0xa3d0ULL);
+    if (ev >= 4 && set <= 1u) {
+        uint32_t hand = rd32(save + 0xa3a0ULL + set * 8ULL), leg = rd32(save + 0xa3a4ULL + set * 8ULL);
+        if (dpad_pair_valid((int)hand, (int)leg)) dpad_tell(DPAD_STORED, ev - 4, set, hand | leg << 8);
+    } else if (ev >= 0) { want = ev; want_ns = now; }
+    if (want < 0) return;
+    int pair = game_dpad_pair[want];
+    if (pair < 0) { dpad_tell(DPAD_EMPTY, want, 0, 0); want = -1; return; }
+    uint32_t hand = (uint32_t)pair & 0xffu, leg = (uint32_t)pair >> 8;
+    if (!dpad_owned(save, hand) || !dpad_owned(save, leg)) { dpad_tell(DPAD_NOT_OWNED, want, 0, 0); want = -1; return; }
+    if (phase || rd32(ld) != 3u || !dpad_may_change(c, pl)) {
+        if (now - want_ns > 1000000000LL) { dpad_tell(DPAD_NOT_NOW, want, 0, 0); want = -1; }
+        return;
+    }
+    uint32_t other = !set;
+    uint64_t ids = save + 0xa3a0ULL + other * 8ULL;
+    int dir = want;
+    want = -1;
+    if (rd32(ids) != hand || rd32(ids + 4ULL) != leg) {
+        for (int k = 0; k < 2; k++) if (rd32(rd64(list_at[k]) + 20ULL) > 64u) return;         /* (the game makes them with room for 64) */
+        for (int k = 0; k < 2; k++) {
+            uint64_t l = rd64(list_at[k]);
+            nfiles[k] = rd32(l + 20ULL);
+            for (uint32_t i = 0; i < nfiles[k]; i++) files[k][i] = rd32(rd64(l + 8ULL) + i * 4ULL);
+            wr32(l + 20ULL, 0);
+        }
+        wr32(ids, hand); wr32(ids + 4ULL, leg);
+        wr32(ld, 1);
+        who = pl; phase = 1;
+    }
+    dpad_tell(DPAD_LOADED, dir, other, (uint32_t)pair);
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
-    (void)c;
     static int s_was_active;
     static uint32_t s_prev_out;
 
@@ -1100,7 +1202,7 @@ void recomps_rebind_pad(Ctx *c) {
     if (active) {
         uint8_t r[16];
         rebind_snapshot(r);
-        if (!rb_valid(r)) { s_was_active = 0; mash_tick(pad); return; }
+        if (!rb_valid(r)) { s_was_active = 0; mash_tick(pad); dpad_tick(c, pad); return; }
         uint32_t held = rd32(pad + 0ULL);
         uint32_t rep  = rd32(pad + 12ULL);
         uint32_t out  = rb_to_game(r, held);
@@ -1126,6 +1228,7 @@ void recomps_rebind_pad(Ctx *c) {
         s_was_active = 0;
     }
     mash_tick(pad);
+    dpad_tick(c, pad);
 }
 
 /* Called at the end of f_7100d900c8 and f_7100d900dc: when custom rebinding is active, gameplay

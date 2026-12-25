@@ -15,6 +15,7 @@
 #include <SDL3/SDL.h>
 #include "nnpad.h"
 #include "rebind.h"
+#include "dpad_weapons.h"
 
 #define MAXDEV 16
 #define MAXCFG 64
@@ -41,6 +42,7 @@ typedef struct {
     int prompts;                        /* [Recomps#1] [general] button_prompts: 0 auto, 1 switch, 2 playstation, 3 xbox */
     int menu_swap;                      /* [moonriver] [general] swap_confirm */
     int mash_assist;                    /* [moonriver] [general] mash_assist (issue #140) */
+    int dpad_weapons, dpad_pair[4];     /* [moonriver] [general] dpad_weapon_sets, dpad_weapon_pairs (issue #162, dpad_weapons.h) */
     unsigned char bind[16]; int bind_on;/* [moonriver] [general] bind_controls (r[logical] = physical Pro button) */
     int input;                          /* [Recomps#1] [general] input: 0 both, 1 keyboard (pads unused), 2 controller (keyboard and mouse unused) */
 } Cfg;
@@ -171,6 +173,11 @@ static const char *const g_default_ini =
 "; Mash assist: on / off. On: in a Torture Attack or another mash prompt, holding the button counts as pressing it rapidly.\r\n"
 ";   Everything else plays the same.\r\n"
 "mash_assist = off\r\n"
+"; D-pad weapon sets: on / off. On: hold a D-pad direction in play to store the weapons in use on it, tap it to load them into\r\n"
+";   the other weapon set (the swap button then brings it out). The D-pad's items and taunts are off meanwhile.\r\n"
+"dpad_weapon_sets = off\r\n"
+"; The pairs stored that way (hands/feet, by the game's weapon numbers) on Up Down Left Right; - is empty.\r\n"
+"dpad_weapon_pairs = - - - -\r\n"
 "; Gameplay button rebinding (controllers only; menus keep their buttons and keyboard keys stay in [keyboard] below).\r\n"
 ";   game = use the game's own Control Type (A-D). Or 16 Pro button names in Type A order (A B X Y STICK_L STICK_R L R ZL ZR PLUS MINUS LEFT UP RIGHT DOWN),\r\n"
 ";   e.g. edited from PC Settings (F1 / Start+Select) -> Controls.\r\n"
@@ -258,6 +265,7 @@ static void cfg_init_dev(DevCfg *d) {
 }
 static void cfg_defaults(Cfg *c) {
     memset(c, 0, sizeof *c);
+    dpad_pairs_parse("", c->dpad_pair);
     cfg_init_dev(&c->def);
     c->def.layout = 2; c->def.dz = 0.10f; c->def.outer = 0.98f; c->def.trig = 0.33f; c->def.rstr = 1.0f; c->def.rumble = 1;
     c->kb_player = -2;
@@ -426,6 +434,8 @@ static void cfg_parse(Cfg *c, char *text) {
             c->prompts = prompts_value(val);
         else if (sect == 1 && !_stricmp(key, "swap_confirm")) c->menu_swap = !_stricmp(val, "on");
         else if (sect == 1 && !_stricmp(key, "mash_assist")) c->mash_assist = !_stricmp(val, "on");
+        else if (sect == 1 && !_stricmp(key, "dpad_weapon_sets")) c->dpad_weapons = !_stricmp(val, "on");
+        else if (sect == 1 && !_stricmp(key, "dpad_weapon_pairs")) dpad_pairs_parse(val, c->dpad_pair);
         else if (sect == 1 && !_stricmp(key, "bind_controls")) c->bind_on = parse_bind(val, c->bind);
         else if (sect == 1 && !_stricmp(key, "ignore")) { if (c->nignore < 16) snprintf(c->ignore[c->nignore++], sizeof c->ignore[0], "%s", val); }
         else if (sect == 1) {
@@ -1134,6 +1144,28 @@ int nnpad_mash_assist_set(const char *val) {
     unlock();
     return ok;
 }
+/* [moonriver] dpad_weapon_sets and dpad_weapon_pairs (issue #162), the same way */
+int nnpad_dpad_weapons(int pair[4]) {
+    lock(); if (!g_cfg.path[0]) cfg_load(1); int on = g_cfg.dpad_weapons; if (pair) memcpy(pair, g_cfg.dpad_pair, sizeof g_cfg.dpad_pair); unlock();
+    return on;
+}
+int nnpad_dpad_weapons_set(const char *val) {
+    lock();
+    int ok = cfg_key_set("dpad_weapon_sets", val);
+    if (ok) g_cfg.dpad_weapons = !_stricmp(val, "on");
+    unlock();
+    return ok;
+}
+int nnpad_dpad_pair_set(int dir, int pair) {         /* kept for this session even when the file cannot be written (returns 0) */
+    char t[64];
+    lock();
+    if (!g_cfg.path[0]) cfg_load(1);
+    g_cfg.dpad_pair[dir & 3] = pair;
+    dpad_pairs_format(g_cfg.dpad_pair, t, sizeof t);
+    int ok = cfg_key_set("dpad_weapon_pairs", t);
+    unlock();
+    return ok;
+}
 /* swap_confirm in force: only for a pad, or Enter would go back and the keyboard's prompts (its keys, on the A and B pictures) would lie;
  * and not when A is the bottom button already (GameCube pads, a [device] layout or map.A): the swap would put confirm back on the right */
 int nnpad_menu_swapped(void) {
@@ -1832,6 +1864,12 @@ int nnpad_selftest(const NnHidHooks *h) {
         { size_t n = 0; char *t = read_file(g_cfg.path, &n); ok = ok && t && strstr(t, "swap_confirm = off\r\n[keyboard]") && strstr(t, "deadzone = 0.10\r\n"); free(t); }
         check(ok, "swap_confirm read from the ini; set keeps the file's other lines");
         check(!nnpad_mash_assist() && nnpad_mash_assist_set("on") && nnpad_mash_assist() == 1 && nnpad_mash_assist_set("off") && !nnpad_mash_assist(), "mash_assist: off unless the ini says on; set writes it and applies at once");
+        {   /* issue #162: written, then read again from the file */
+            int p[4], w_ok = !nnpad_dpad_weapons(p) && p[0] == -1 && p[3] == -1 && nnpad_dpad_weapons_set("on") && nnpad_dpad_pair_set(0, 13 | 13 << 8) && nnpad_dpad_pair_set(2, 7 | 6 << 8);
+            cfg_load(1);
+            w_ok = w_ok && nnpad_dpad_weapons(p) == 1 && p[0] == (13 | 13 << 8) && p[1] == -1 && p[2] == (7 | 6 << 8) && p[3] == -1;
+            check(w_ok && nnpad_dpad_weapons_set("off") && !nnpad_dpad_weapons(NULL), "dpad_weapon_sets: off unless the ini says on; the stored pairs come back from the file");
+        }
         {   /* deadzone: the panel's setter checks the range, writes [general] and applies live (axis.RX = leftx above: st[2]) */
             int dz_ok = !strcmp(nnpad_deadzone_setting(), "0.10") && !nnpad_deadzone_set("-0.05") && !nnpad_deadzone_set("0.95") && !nnpad_deadzone_set("abc");
             SDL_SetJoystickVirtualAxis(js[0], SDL_GAMEPAD_AXIS_LEFTX, 6553); settle(); h->state(0, &btn, st, &attr);      /* ~0.20 > 0.10 */

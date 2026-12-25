@@ -170,6 +170,7 @@ const std::vector<SettingDef>& setting_defs()
 			{{"auto", "Auto"}, {"playstation", "PlayStation"}, {"xbox", "Xbox"}, {"switch", "Switch"}, {"keyboard", "Keyboard"}}, 3, nullptr, "/controllers.ini", "general"},
 		{"swap_confirm", "Swap confirm", "Menus only: the bottom button confirms, the right one goes back.", {{"off", "Off"}, {"on", "On"}}, 3, nullptr, "/controllers.ini", "general"},
 		{"mash_assist", "Mash assist", "Hold the button instead of pressing it rapidly in Torture Attacks and other mash prompts.", {{"off", "Off"}, {"on", "On"}}, 3, nullptr, "/controllers.ini", "general"},
+		{"dpad_weapon_sets", "D-pad weapon sets", "Hold a D-pad direction to store the weapons you are using, tap it to load them into your other set.", {{"off", "Off"}, {"on", "On"}}, 3, nullptr, "/controllers.ini", "general"},
 		{"deadzone", "Stick dead zone", "Raise it if a stick moves the character or the camera on its own.",
 			{{"0.00", "0 %"}, {"0.05", "5 %"}, {"0.10", "10 %"}, {"0.15", "15 %"}, {"0.20", "20 %"},
 			 {"0.25", "25 %"}, {"0.30", "30 %"}, {"0.35", "35 %"}, {"0.40", "40 %"}, {"0.45", "45 %"}, {"0.50", "50 %"}},

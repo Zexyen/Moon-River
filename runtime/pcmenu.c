@@ -22,7 +22,7 @@
  * icon from runtime/art/icon.bmp and procedural Moon River night-sky / moon-phase / river-shimmer / glowing-glyph art
  * matching the launcher (launcher/ui/launcher.rcss, launcher/src/ui_render.cpp). The same drawing makes the first-start
  * shader preparation screen (draw_prep) for nvn_vk_draw.c.
- * Some rows are not graphics.ini's: button_prompts, swap_confirm, mash_assist, deadzone and rumble_strength, of controllers.ini.
+ * Some rows are not graphics.ini's: button_prompts, swap_confirm, mash_assist, dpad_weapon_sets, deadzone and rumble_strength, of controllers.ini.
  * The main page has two tabs at the right of the header, Graphics and Controls (button_prompts, swap_confirm, deadzone and the two pages' rows;
  * Quit on both): L / R on the pad, Q / E on the keyboard or a click change tab. Every row has one size, and a page with more
  * rows than fit scrolls with the chosen one (a bar at the right shows where; the mouse wheel, or a press or drag on the bar).
@@ -87,6 +87,8 @@ int nnpad_menu_swap_set(const char *val);
 int nnpad_menu_swapped(void);
 int nnpad_mash_assist(void);
 int nnpad_mash_assist_set(const char *val);
+int nnpad_dpad_weapons(int pair[4]);
+int nnpad_dpad_weapons_set(const char *val);
 const char *nnpad_deadzone_setting(void);
 int nnpad_deadzone_set(const char *val);
 const char *nnpad_rumble_setting(void);
@@ -102,10 +104,10 @@ int nnpad_kb_reset(void);
 int nnpad_kb_is_default(void);
 int prompts_control_type(void);
 
-/* A_PROMPTS, A_MENU_SWAP, A_MASH, A_DEADZONE, A_RUMBLE: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse, 3 = Multiplayer).
+/* A_PROMPTS, A_MENU_SWAP, A_MASH, A_DPAD_WEAPONS, A_DEADZONE, A_RUMBLE: keys of controllers.ini. A_PAGE: opens subpage (slot 1 = Controller, 2 = Keyboard & Mouse, 3 = Multiplayer).
  * A_QUIT: ends the game. A_PRESET / A_BIND: page 1 (Controller). A_KB_RESET..A_KB: page 2 (Keyboard & Mouse). A_MP_LIVE..A_MP_LEAVE: page 3 (Multiplayer). */
 enum {
-    A_LIVE, A_MODEL, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_GFX_PRESET, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_MASH, A_DEADZONE, A_RUMBLE, A_PAGE, A_QUIT,
+    A_LIVE, A_MODEL, A_VSYNC, A_WINDOW, A_SIZE, A_SCALE, A_GFX_PRESET, A_RESTART, A_PROMPTS, A_MENU_SWAP, A_MASH, A_DPAD_WEAPONS, A_DEADZONE, A_RUMBLE, A_PAGE, A_QUIT,
     A_PRESET, A_BIND,
     A_KB_RESET, A_MOUSE_CAM, A_MOUSE_SENS, A_MOUSE_INV, A_MOUSE_SPIN, A_KB,
     A_MP_LIVE, A_MP_STATUS, A_MP_INVITE, A_MP_COPY, A_MP_JOIN, A_MP_LEAVE
@@ -195,6 +197,8 @@ static const Row k_rows[] = {
     {"swap_confirm", "Swap confirm", "Menus confirm with the bottom button and go back with the right one, and show it. Gameplay and the keyboard stay the same. This panel follows when it next opens.", NULL, "off", A_MENU_SWAP, 0,
      {"off", "on"}, {"Off", "On"}, 0},
     {"mash_assist", "Mash assist", "Hold the button instead of pressing it rapidly in Torture Attacks and other mash prompts. Everything else plays the same.", NULL, "off", A_MASH, 0,
+     {"off", "on"}, {"Off", "On"}, 0},
+    {"dpad_weapon_sets", "D-pad weapon sets", "Hold a D-pad direction to store the weapons you are using on it. Tap it to load them into your other weapon set, then swap as usual; loading ends the attack you are in. The D-pad's items and taunts are off meanwhile.", NULL, "off", A_DPAD_WEAPONS, 0,
      {"off", "on"}, {"Off", "On"}, 0},
     {"deadzone", "Stick dead zone", "How far a stick moves before the game sees it, both sticks. Raise it if the character or the camera moves on its own.", NULL, "0.10", A_DEADZONE, 0,
      {"0.00", "0.05", "0.10", "0.15", "0.20", "0.25", "0.30", "0.35", "0.40", "0.45", "0.50"},
@@ -307,7 +311,7 @@ __attribute__((constructor)) static void pcmenu_env(void) {
     for (int i = 0; i < NROW; i++) g_env_set[i] = k_rows[i].env && getenv(k_rows[i].env) != NULL;
 }
 static int row_page(int i) { int a = k_rows[i].apply; return a >= A_MP_LIVE ? 3 : a >= A_KB_RESET ? 2 : a >= A_PRESET ? 1 : 0; }
-static int row_sec(int i) { int a = k_rows[i].apply; if (a == A_QUIT) return -1; if (a == A_PAGE && k_rows[i].slot == 3) return 0; return a == A_PROMPTS || a == A_MENU_SWAP || a == A_MASH || a == A_DEADZONE || a == A_RUMBLE || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
+static int row_sec(int i) { int a = k_rows[i].apply; if (a == A_QUIT) return -1; if (a == A_PAGE && k_rows[i].slot == 3) return 0; return a == A_PROMPTS || a == A_MENU_SWAP || a == A_MASH || a == A_DPAD_WEAPONS || a == A_DEADZONE || a == A_RUMBLE || a == A_PAGE ? 1 : 0; }      /* page 0's tab of a row; -1: both (Quit) */
 static int row_on(int i) { return g_shown[i] && g_page == row_page(i) && (g_page || row_sec(i) < 0 || row_sec(i) == g_sec) && (strncmp(k_rows[i].key, "hdr_", 4) || nvn_vk_hdr_on() || (!strcmp(k_rows[i].key, "hdr_format") && gfx_options()->hdr_scrgb)); }      /* HDR's format, brightness and gamma rows: while the picture goes out as HDR (the format also while scRGB is picked: a driver without it leaves the picture SDR, and this row is the way back to HDR10) */
 static int row_scrolls(int i) { return row_on(i) && k_rows[i].apply != A_QUIT; }      /* a row of the scrolling list; Quit is pinned below it */
 static int row_count(int i) { if (k_rows[i].apply == A_BIND) return 16; if (k_rows[i].apply == A_KB) return 2; int n = 0; while (n < ROW_VALUES && k_rows[i].val[n]) n++; return n; }
@@ -439,12 +443,13 @@ static void menu_init(void) {                              /* the first opening:
         if (r->apply == A_BIND || r->apply == A_KB || r->apply == A_KB_RESET || r->apply == A_MOUSE_CAM || r->apply == A_MOUSE_SENS || r->apply == A_MOUSE_INV || r->apply == A_MOUSE_SPIN) {
             g_shown[i] = 1; g_lock_why[i] = 0; continue;
         }
-        int have = r->apply == A_SIZE || r->apply == A_GFX_PRESET || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_MASH || r->apply == A_DEADZONE || r->apply == A_RUMBLE || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || r->apply >= A_MP_STATUS || gfx_ini_get(r->key, v, sizeof v);
+        int have = r->apply == A_SIZE || r->apply == A_GFX_PRESET || r->apply == A_PROMPTS || r->apply == A_MENU_SWAP || r->apply == A_MASH || r->apply == A_DPAD_WEAPONS || r->apply == A_DEADZONE || r->apply == A_RUMBLE || r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || r->apply >= A_MP_STATUS || gfx_ini_get(r->key, v, sizeof v);
         if (r->apply == A_WINDOW) { static const char *const w[3] = {"windowed", "borderless", "fullscreen"}; snprintf(v, sizeof v, "%s", w[o->window_mode]); have = 1; }      /* [moonriver] what runs: Big Picture's borderless included (gfx_options.c) */
         else if (r->apply == A_SIZE) snprintf(v, sizeof v, "%dx%d", o->width, o->height);      /* MR_WINDOW included */
         else if (r->apply == A_PROMPTS) snprintf(v, sizeof v, "%s", nnpad_prompts_setting());
         else if (r->apply == A_MENU_SWAP) snprintf(v, sizeof v, "%s", nnpad_menu_swap_setting());
         else if (r->apply == A_MASH) snprintf(v, sizeof v, "%s", nnpad_mash_assist() ? "on" : "off");
+        else if (r->apply == A_DPAD_WEAPONS) snprintf(v, sizeof v, "%s", nnpad_dpad_weapons(NULL) ? "on" : "off");
         else if (r->apply == A_DEADZONE) snprintf(v, sizeof v, "%s", nnpad_deadzone_setting());
         else if (r->apply == A_RUMBLE) snprintf(v, sizeof v, "%s", nnpad_rumble_setting());
         else if (r->apply == A_PAGE || r->apply == A_QUIT || r->apply == A_PRESET || r->apply == A_GFX_PRESET || r->apply >= A_MP_STATUS) snprintf(v, sizeof v, "%s", r->dflt);
@@ -1726,17 +1731,26 @@ void pcmenu_perf(int fps, double ms, int fg) {      /* fg: frame generation's pi
     if (strcmp(t, g_perf) && (g_f_head.data || fonts_init())) { strcpy(g_perf, t); g_ver++; }
     ReleaseSRWLockExclusive(&g_lock);
 }
-static int perf_on(void) { return g_perf[0] && gfx_options()->overlay; }
-static void draw_perf(int W, int H) {
+/* A short message in the same place for two seconds (issue #162), over the overlay's numbers */
+static char g_toast[96];
+static ULONGLONG g_toast_until;
+void pcmenu_toast(const char *text) {
+    AcquireSRWLockExclusive(&g_lock);
+    if (g_f_head.data || fonts_init()) { snprintf(g_toast, sizeof g_toast, "%s", text); g_toast_until = GetTickCount64() + 2000; g_ver++; }
+    ReleaseSRWLockExclusive(&g_lock);
+}
+static int toast_on(void) { return GetTickCount64() < g_toast_until; }
+static int perf_on(void) { return toast_on() || (g_perf[0] && gfx_options()->overlay); }
+static void draw_perf(int W, int H, const char *str) {
     float s = scale_of(W, H), px = 17 * s;
-    int pad = (int)(8 * s), w = (int)ceilf(text_w(&g_f_head, g_perf, px, 0)) + 2 * pad, h = (int)(26 * s);
+    int pad = (int)(8 * s), w = (int)ceilf(text_w(&g_f_head, str, px, 0)) + 2 * pad, h = (int)(26 * s);
     alloc_panel(w, h);
     if (!g_px) return;
     g_rect[0] = W - w - pad; g_rect[1] = pad; g_rect[2] = w; g_rect[3] = h;
     rect(0, 0, w, h, C_SKY0, 1.0f);
     rect(0, 0, w, 1, C_CYAN, 0.45f);
     rect(0, h - 1, w, 1, C_CYAN, 0.45f);
-    text(&g_f_head, (float)pad, (int)(h * 0.72f), g_perf, px, C_ICE, 0);
+    text(&g_f_head, (float)pad, (int)(h * 0.72f), str, px, C_ICE, 0);
 }
 
 /* render thread (nvn_vk_pcmenu.c): the panel (or the performance overlay) for this window size, drawn again when something changed */
@@ -1745,17 +1759,17 @@ int pcmenu_kind(void) { return g_open ? 1 : g_prep.on ? 3 : perf_on() ? 2 : 0; }
 int pcmenu_settled(void) { return pcmenu_kind() != 1 || (!g_close_at && GetTickCount64() - g_open_at >= 1000); }
 int pcmenu_visible(void) { return pcmenu_kind() != 0; }
 int pcmenu_panel_size(int W, int H, int r[4], unsigned *gen) {
-    static int drawn_kind = -1;
+    static int drawn_kind = -1, drawn_toast;
     static ULONGLONG drawn_at;
     AcquireSRWLockExclusive(&g_lock);
-    int kind = pcmenu_kind();
+    int toast = toast_on(), kind = pcmenu_kind();
     if (!kind) { ReleaseSRWLockExclusive(&g_lock); return 0; }
     static ULONGLONG took = 33;
     ULONGLONG now = GetTickCount64();
     int turn = !g_gpu && (kind == 1 || kind == 3) && now - drawn_at >= (took > 33 ? took : 33);
-    if (g_drawn_ver != g_ver || g_for_w != W || g_for_h != H || drawn_kind != kind || turn) {
-        if (kind == 1) draw_panel(W, H); else if (kind == 2) draw_perf(W, H); else draw_prep(W, H);
-        g_drawn_ver = g_ver; g_for_w = W; g_for_h = H; drawn_kind = kind; g_gen++; drawn_at = now;
+    if (g_drawn_ver != g_ver || g_for_w != W || g_for_h != H || drawn_kind != kind || (kind == 2 && drawn_toast != toast) || turn) {
+        if (kind == 1) draw_panel(W, H); else if (kind == 2) draw_perf(W, H, toast ? g_toast : g_perf); else draw_prep(W, H);
+        g_drawn_ver = g_ver; g_for_w = W; g_for_h = H; drawn_kind = kind; drawn_toast = toast; g_gen++; drawn_at = now;
         took = GetTickCount64() - now;
     }
     memcpy(r, g_rect, sizeof g_rect); *gen = g_gen;
@@ -1949,6 +1963,7 @@ static void set_value(int i, int k) {                    /* value k of row i: wr
     else if (r->apply == A_PROMPTS) { ok = nnpad_prompts_set(r->val[k]); g_fam = nnpad_button_prompts(); g_letter = nnpad_prompts_by_letter(); }      /* the hints and the bind names follow */
     else if (r->apply == A_MENU_SWAP) ok = nnpad_menu_swap_set(r->val[k]);
     else if (r->apply == A_MASH) ok = nnpad_mash_assist_set(r->val[k]);
+    else if (r->apply == A_DPAD_WEAPONS) ok = nnpad_dpad_weapons_set(r->val[k]);
     else if (r->apply == A_DEADZONE) ok = nnpad_deadzone_set(r->val[k]);
     else if (r->apply == A_RUMBLE) ok = nnpad_rumble_set(r->val[k]);
     else if (r->apply == A_MOUSE_CAM) { ok = nnpad_mouse_cam_set(r->val[k]); if (ok) g_kb_custom = !nnpad_kb_is_default(); }

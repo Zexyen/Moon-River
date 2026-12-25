@@ -54,6 +54,8 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
   fit, controller prompt and confirm settings, the stick dead zone, and Quit to desktop.
 - **Controller & keyboard/mouse input** via SDL3, with automatic button prompt mods (`mods/`) and printed-letter face
   button prompt & action-ring rotation fixes.
+- **D-pad weapon sets** (off by default): hold a D-pad direction to store the weapons in use, tap it to load them into the
+  other weapon set, also in the middle of a fight.
 - **Cutscene stability fixes**: safely releases and rebinds actors deleted mid-cutscene while respecting package unload
   countdowns.
 - **Single-window SDL3 + RmlUi launcher** (`launcher/`) plus single-binary Rust build tool (`tools/mrbuild`) with zero
