@@ -66,7 +66,11 @@ uint32_t recomps_sf_vis_mode(uint64_t player, uint64_t slot, uint32_t mode);
 uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle);
 void recomps_model_lod(uint64_t model);
 void recomps_mash_hud(uint64_t hud);
+void recomps_layout_clear(uint64_t elems, uint32_t count);
 "#;
+
+// 0x7100b9f7f8 (UI layout init) with the new element array in x8 and its count just loaded into x9.
+const LAYOUT_COUNT: &str = "L_7100b9f868: {  uint64_t a = c->x[19] + 0ULL; c->x[9] = (uint64_t)(rd32(a));  }";
 
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
 const FPS_SMOOTH_TXT: &str = include_str!("../lifter/fps_smooth.txt");
@@ -1017,6 +1021,13 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
             "L_7100b76288: {",
             "if (recomps_movie_fix_on()) recomps_movie_timeout_step(c);\nL_7100b76288: {",
         )?;
+    }
+    // 3e'. New UI layouts start cleared (issue #166)
+    {
+        let fname = file_of("7100b9f7f8")?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(ls, LAYOUT_COUNT, &format!("{} recomps_layout_clear(c->x[8], (uint32_t)c->x[9]);", LAYOUT_COUNT))?;
     }
     // 3f. Frame counters (fps_ticks.txt)
     let mut nticks = 0usize;
@@ -2038,6 +2049,15 @@ mod tests {
         )
         .unwrap();
         assert!(lines[2].starts_with("if (recomps_movie_fix_on()) recomps_movie_timeout_step(c);\nL_7100b76288: {"));
+    }
+
+    #[test]
+    fn layout_clear_runs_after_the_count_is_loaded() {
+        let mut lines = vec![LAYOUT_COUNT.to_string()];
+        let hook = format!("{} recomps_layout_clear(c->x[8], (uint32_t)c->x[9]);", LAYOUT_COUNT);
+        replace_once(&mut lines, LAYOUT_COUNT, &hook).unwrap();
+        assert_eq!(lines[0], hook);
+        assert!(replace_once(&mut ["L_7100b9f868: other;".to_string()], LAYOUT_COUNT, &hook).is_err());
     }
 
     #[test]
