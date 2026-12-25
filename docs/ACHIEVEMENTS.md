@@ -1,6 +1,6 @@
 # Achievements (Recomp Achievements)
 
-Moon River integrates with [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (`runtime/achievements.c`, `runtime/achievements.h`, `games/bayonetta2/runtime/game_shim_eh.c`). Started without `RL_SESSION`, every entry point is a complete no-op.
+Moon River integrates with [Recomp Achievements](https://github.com/elripalda/RecompAchievements) (`games/bayonetta2/runtime/achievements.c`, `games/bayonetta2/runtime/achievements.h`, `games/bayonetta2/runtime/game_shim_eh.c`). Started without `RL_SESSION`, every entry point is a complete no-op.
 
 - **Total**: **50** achievements (**1,305** points, on RecompLauncher's 5 / 10 / 25 / 50 point scale; hosted in [`docs/achievements.json`](achievements.json)):
   - **17 Story Chapter Clears** (IDs `1..17`, 170 pts — 10 pts each, any difficulty).

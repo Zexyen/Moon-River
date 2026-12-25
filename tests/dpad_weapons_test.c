@@ -1,5 +1,5 @@
-/* Unit test for runtime/dpad_weapons.h (issue #162: tap and hold on the D-pad, the stored pairs' text form).
- *   clang -O2 -Wall -Wextra -Werror -I runtime tests/dpad_weapons_test.c -o /tmp/dpad_weapons_test && /tmp/dpad_weapons_test */
+/* Unit test for games/bayonetta2/runtime/dpad_weapons.h (issue #162: tap and hold on the D-pad, the stored pairs' text form).
+ *   clang -O2 -Wall -Wextra -Werror -I games/bayonetta2/runtime tests/dpad_weapons_test.c -o /tmp/dpad_weapons_test && /tmp/dpad_weapons_test */
 #include <assert.h>
 #include "dpad_weapons.h"
 

@@ -1,6 +1,6 @@
-/* runtime/achievements.c: presence formatting, version normalization, 50-achievement evaluation,
+/* games/bayonetta2/runtime/achievements.c: presence formatting, version normalization, 50-achievement evaluation,
  * no-op without RL_SESSION, and full channel round-trip against a local fake RecompLauncher Unix socket.
- * See .github/workflows/mrbuild.yml for the compile command. */
+ * See .github/workflows/tests.yml for the compile command. */
 #include <assert.h>
 #include <errno.h>
 #include <poll.h>
@@ -13,6 +13,7 @@
 
 volatile int game_presence[4] = {-1, 0, 0, 0};
 #include "achievements.c"
+void (*volatile game_ach_event)(int, uint32_t, const char *, const char *, uint32_t);     /* game_shim_eh.c's */
 
 static void has(const char *s, const char *want, int yes) {
     if (!strstr(s, want) != !yes) {

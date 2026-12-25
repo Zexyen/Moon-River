@@ -1,7 +1,7 @@
 /* Standalone unit test for built-in PlayStation / Xbox / Keyboard & Mouse button prompts (prompts.c).
  * Build & run:
  *   clang -O2 -Wall -Wextra -Wno-unused-function -DPROMPTS_NO_WIN -D_stricmp=strcasecmp \
- *         -I runtime tests/prompts_test.c games/bayonetta2/runtime/prompts.c runtime/tex_decode.c runtime/tex_pack.c -lm -o /tmp/prompts_test && /tmp/prompts_test */
+ *         -I games/bayonetta2/runtime -I affogato/runtime tests/prompts_test.c games/bayonetta2/runtime/prompts.c affogato/runtime/tex_decode.c affogato/runtime/tex_pack.c -lm -o /tmp/prompts_test && /tmp/prompts_test */
 #include <stdio.h>
 #include <stdlib.h>
 #include <stdint.h>
@@ -61,21 +61,21 @@ static int rect_has_color(const uint8_t *img, int stride, int x0, int y0, int rw
 int main(void) {
     /* 1. State key changes whenever family, layout, mouse_camera or a keyboard binding changes */
     g_fam = 1; g_letter = 0;
-    uint64_t k_sw = prompts_state_key();
+    uint64_t k_sw = prompts_state_key(0);
     g_fam = 2; g_letter = 0;
-    uint64_t k_ps_pos = prompts_state_key();
+    uint64_t k_ps_pos = prompts_state_key(0);
     g_letter = 1;
-    uint64_t k_ps_lbl = prompts_state_key();
+    uint64_t k_ps_lbl = prompts_state_key(0);
     g_fam = 3; g_letter = 0;
-    uint64_t k_xb_pos = prompts_state_key();
+    uint64_t k_xb_pos = prompts_state_key(0);
     g_letter = 1;
-    uint64_t k_xb_lbl = prompts_state_key();
+    uint64_t k_xb_lbl = prompts_state_key(0);
     g_fam = 4; g_mouse = 1;
-    uint64_t k_kb1 = prompts_state_key();
+    uint64_t k_kb1 = prompts_state_key(0);
     g_mouse = 0;
-    uint64_t k_kb2 = prompts_state_key();
+    uint64_t k_kb2 = prompts_state_key(0);
     g_kb[0] = 'K';
-    uint64_t k_kb3 = prompts_state_key();
+    uint64_t k_kb3 = prompts_state_key(0);
     g_kb[0] = 0x02; g_mouse = 1;
 
     CHECK(k_sw != k_ps_pos && k_ps_pos != k_ps_lbl, "PS pos/lbl keys distinct from Switch");

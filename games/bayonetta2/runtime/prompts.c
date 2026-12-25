@@ -32,7 +32,7 @@
 #include <windows.h>
 extern __declspec(dllimport) volatile uint8_t game_rebind[16];
 extern __declspec(dllimport) volatile int game_rebind_on;
-extern __declspec(dllimport) volatile int game_control_type;
+extern __declspec(dllimport) volatile int game_in_play;
 #endif
 #include "prompts.h"
 #include "prompt_art.h"
@@ -743,7 +743,7 @@ static void prompts_sync_ring(int want_letter) {
     memcpy(t, want, sizeof sw);
     VirtualProtect(t, sizeof sw, old, &old);
     last = want_letter;
-    if (getenv("MR_PROMPTS_LOG"))
+    if (getenv("AG_PROMPTS_LOG"))
         printf("prompts: action prompt ring table -> %s\n", want_letter ? "printed-letter (Y/X/B/A)" : "positional (X/Y/A/B)");
 #else
     (void)want_letter;
@@ -768,7 +768,7 @@ static void prompts_sync_ring(int want_letter) {
  *
  * A few in-game Yes/No & notice dialogs (f_71007c649c for Muspelheim / Gates of Hell teleporters,
  * f_7100b7a29c & f_7100b7a624 for the Chapter 1 telephone), the pause book's Combo List Back (f_7100b40a74) and the
- * Sound Jukebox's Back & Play (f_7100b6dda0, f_7100b6e7d8) hardcoded Pro A/B bits instead of reading 0x71018e4810/14; games/bayonetta2/mrbuild/post_lift.rs patches those
+ * Sound Jukebox's Back & Play (f_7100b6dda0, f_7100b6e7d8) hardcoded Pro A/B bits instead of reading 0x71018e4810/14; games/bayonetta2/agbuild/post_lift.rs patches those
  * checks to use the masks. The Gallery's texts use [2] / [3] for OK / Return: game_shim_eh.c recomps_rebind_guide_entry. */
 #define B2_PAD_A        0x10u
 #define B2_PAD_B        0x20u
@@ -828,7 +828,7 @@ static int make_guide_rw(void *p, size_t n) {
 
 /* ================================================================ Family & state key */
 static int env_prompts_override(void) {
-    const char *e = getenv("MR_PROMPTS");
+    const char *e = getenv("AG_PROMPTS");
     if (!e || !e[0]) return 0;
     if (!_stricmp(e, "switch") || !strcmp(e, "1")) return 1;
     if (!_stricmp(e, "playstation") || !_stricmp(e, "ps") || !strcmp(e, "2")) return 2;
@@ -856,33 +856,35 @@ void prompts_menu_swap_tick(void) {
     }
     int want = nnpad_menu_swapped() && current_family() != 4;
     if (prompts_apply_menu_swap_at(want, swap_flag, confirm_bits, cancel_bits, guide, make_guide_rw) &&
-        getenv("MR_PROMPTS_LOG")) {
+        getenv("AG_PROMPTS_LOG")) {
         printf("prompts: swap_confirm -> %s (confirm=0x%x cancel=0x%x)\n",
                want ? "on (B confirm, A back)" : "off (A confirm, B back)",
                *confirm_bits, *cancel_bits);
     }
-    /* Sync gameplay controller rebinding state into game.dll / game.so (disabled on keyboard). */
-    {
-        unsigned char r[16];
-        int on = nnpad_bind_live() && current_family() != 4 && nnpad_bind_get(r) && rb_valid(r);
-        if (on) {
-            for (int i = 0; i < 16; i++) game_rebind[i] = r[i];
-        }
-        game_rebind_on = on;
+    /* The player's button bindings (nnhid.c applies them in play, prompts_in_play), for the prompts the game library draws
+     * (off on keyboard) */
+    int on = 0;
+    for (int i = 0; i < 16; i++) {
+        int b = nnpad_pad_prompt_button(i);
+        game_rebind[i] = b < 0 ? RB_NONE : (uint8_t)b;
+        on |= b != i;
     }
+    game_rebind_on = on && current_family() != 4;
 #endif
 }
 
-int prompts_control_type(void) {
+int prompts_in_play(void) {
 #ifndef PROMPTS_NO_WIN
-    int t = game_control_type;
-    return t >= 0 && t < 4 ? t : 0;
+    return game_in_play;
 #else
-    return 0;
+    return 1;
 #endif
 }
 
-uint64_t prompts_state_key(void) {
+int prompts_needs_rgba_patch(int atlas_id) { (void)atlas_id; return 1; }      /* RGBA8 and BC3, never decoded: patched as they are */
+
+uint64_t prompts_state_key(int atlas_id) {
+    (void)atlas_id;
     int fam = current_family();
     int letter = (fam == 2 || fam == 3) ? (nnpad_prompts_by_letter() != 0) : 0;
     uint64_t h = 0x517cc1b727220a95ULL ^ ((uint64_t)fam << 8) ^ (uint64_t)letter;
@@ -917,7 +919,7 @@ int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_
         uint64_t hash = tex_pack_hash(swizzled, data_size);
         for (int i = 0; i < 5; i++) {
             if (k_core_layouts[i].hash == hash) {
-                if (getenv("MR_PROMPTS_LOG"))
+                if (getenv("AG_PROMPTS_LOG"))
                     printf("prompts: identified %s (hash %016llx)\n", k_core_layouts[i].tag, (unsigned long long)hash);
                 return k_core_layouts[i].id;
             }
@@ -929,7 +931,7 @@ int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_
             tex_deswizzle_level(&L, 0, swizzled, lin);
             for (int i = 0; i < 5; i++) {
                 if (core_cells_hash(lin, &k_core_layouts[i]) == HASH_CORE_CELLS) {
-                    if (getenv("MR_PROMPTS_LOG"))
+                    if (getenv("AG_PROMPTS_LOG"))
                         printf("prompts: identified %s by its button cells (modded, hash %016llx)\n", k_core_layouts[i].tag, (unsigned long long)hash);
                     free(lin);
                     return k_core_layouts[i].id;
@@ -940,14 +942,14 @@ int prompts_identify(int nvn_format, int w, int h, int levels, int layers, size_
     } else if (is_bc3 && w == 512 && h == 1024 && data_size == 524288) {
         uint64_t hash = tex_pack_hash(swizzled, data_size);
         if (hash == HASH_HUD1_MAIN) {
-            if (getenv("MR_PROMPTS_LOG"))
+            if (getenv("AG_PROMPTS_LOG"))
                 printf("prompts: identified hud1_main (hash %016llx)\n", (unsigned long long)hash);
             return ATLAS_HUD1;
         }
     } else if (is_rgba8 && w == 128 && h == 64 && data_size == 32768) {
         uint64_t hash = tex_pack_hash(swizzled, data_size);
         if (hash == HASH_TUTORIAL_BTN) {
-            if (getenv("MR_PROMPTS_LOG"))
+            if (getenv("AG_PROMPTS_LOG"))
                 printf("prompts: identified tutorial_btn (hash %016llx)\n", (unsigned long long)hash);
             return ATLAS_TUT1;
         }
@@ -1119,7 +1121,7 @@ void prompts_patch(int atlas_id, uint8_t *linear, int w, int h, int nvn_format) 
     for (int i = 0; i < 24; i++) kb[i] = nnpad_kb_vk(i);
     if (atlas_id >= ATLAS_CORE_US && atlas_id <= ATLAS_CORE_IT)
         prompts_sync_ring(by_letter);
-    if (getenv("MR_PROMPTS_LOG")) {
+    if (getenv("AG_PROMPTS_LOG")) {
         static const char *const fn[5] = {"auto", "switch", "playstation", "xbox", "keyboard"};
         printf("prompts: patching atlas %d (%dx%d fmt 0x%x) -> %s%s\n", atlas_id, w, h, nvn_format,
                fn[fam >= 1 && fam <= 4 ? fam : 0], (fam == 2 || fam == 3) ? (by_letter ? " (printed-letter)" : " (positional)") : "");
