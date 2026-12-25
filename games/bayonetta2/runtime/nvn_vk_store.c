@@ -1,4 +1,4 @@
-/* Bayonetta 2 shader container store (included by runtime/nvn_vk_m4.c; not a build unit of its own).
+/* Bayonetta 2 shader container store (included by affogato/runtime/nvn_vk_m4.c; not a build unit of its own).
  * Extracts the three PlatinumGames shader DAT archives (shader.dat, shader2.dat, shadereff.dat; 2,073 BNSH single-stage
  * containers in total) from data000.cpk into `dir`, decompressing CRILAYLA on the fly, so prep_main can translate and
  * compile every stage ahead of play. While a build is under way the folder holds "store_building.txt"; a start that
@@ -24,7 +24,7 @@ static void vks_mkdirs(const char *dir) {
 
 static int vks_build_pkz(const char *dir) {
     static const char *const want[3] = {"shader.dat", "shader2.dat", "shadereff.dat"};
-    const char *rom = getenv("MR_ROMFS");
+    const char *rom = getenv("AG_ROMFS");
     char arc[400], mark[400], outpath[440];
     LARGE_INTEGER fq;
     QueryPerformanceFrequency(&fq);

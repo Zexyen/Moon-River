@@ -8,7 +8,7 @@ Moon River bridges *Bayonetta 2*'s built-in **Tag Climax Local Play** netcode (`
 
 On Nintendo Switch, Tag Climax **Local Play** connects 2 consoles over an ad-hoc virtual LAN (`nn::ldn`) carrying encrypted Nintendo PIA UDP datagrams (`nn::socket` + `nn::crypto::detail::AesImpl<16>`). Moon River implements this layer natively in the runtime:
 
-- **Steamworks transport (`runtime/steam_flat.h`, `runtime/mp_net.c`):**
+- **Steamworks transport (`affogato/runtime/steam_flat.h`, `affogato/runtime/mp_net.c`):**
   - Dynamically loads `libsteam_api.so` (Linux), `steam_api64.dll` (Windows), or `libsteam_api.dylib` (macOS) at runtime via the flat C API (`SteamAPI_ManualDispatch_*`) — no proprietary Steamworks binaries or headers are bundled in this GPL-3.0 repository.
   - Defaults to Steam AppID **480 (Spacewar)**, configurable via `steam_appid` in `config/graphics.ini` or `MR_STEAM_APPID`.
   - Uses `ISteamMatchmaking` lobbies filtered by `mr_game = bayo2_100` (so Moon River rooms never mix with other Spacewar lobbies) and stores a compact Base64 snapshot of `nn::ldn::NetworkInfo` + `AdvertiseData` in lobby metadata.
@@ -64,6 +64,6 @@ Run the standalone unit, PIA AES-128/SHA-1, and 2-process end-to-end LAN LDN + v
 
 ```sh
 clang -O2 -Wall -Wextra -Werror -D_GNU_SOURCE -DMP_NET_STANDALONE -D'__declspec(x)=' \
-  -Iruntime/posix -Iruntime tests/mp_net_test.c runtime/mp_net.c runtime/plat_posix.c \
+  -Igames/bayonetta2/runtime -Iaffogato/runtime/posix -Iaffogato/runtime affogato/tests/mp_net_test.c affogato/runtime/mp_net.c affogato/runtime/plat_posix.c \
   -lpthread -ldl -o /tmp/mp_net_test && /tmp/mp_net_test
 ```

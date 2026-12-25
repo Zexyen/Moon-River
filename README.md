@@ -21,8 +21,8 @@
 # Moon River
 
 A static recompilation of **Bayonetta 2** (Nintendo Switch, version 1.2 / update v131072) for PC, built on the
-[Affogato](https://github.com/Zexyen/Affogato) / [Witch Time](https://github.com/Zexyen/Witch-Time) Rust build system,
-Vulkan renderer, and SDL3 + RmlUi launcher, incorporating Bayonetta 2's port specifics and fixes from
+[Affogato](https://github.com/Zexyen/Affogato) Rust build system, Vulkan renderer, and SDL3 + RmlUi launcher,
+incorporating Bayonetta 2's port specifics and fixes from
 [B2recomp](https://github.com/K0NL/B2recomp).
 
 The game's AArch64 executable is statically translated to C on your own PC from your own Switch dump, compiled with
@@ -31,8 +31,7 @@ layer (threads, filesystem, save journaling, SDL3 input & audio, Maxwell-to-SPIR
 settings panel).
 
 **No copyrighted game code, game assets, Nintendo SDK code, firmware, or keys are included in this repository.**
-Everything derived from your dump is generated locally into `targets/`, `build/`, `cache/`, `runtime/gen/`, and
-`userdata/` (all gitignored).
+Everything derived from your dump is generated locally into `targets/`, `build/`, `cache/`, and `userdata/` (all gitignored).
 
 ## Features
 
@@ -44,7 +43,7 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
 - **High frame rate (>60 fps, up to 120 fps)** (experimental): real-time frame clock, steady host pacing, smart frame
   counters, float timer overshoot preservation, closed-form smoothings, cinematic shot-hold timing, and time-channel 0
   slow-motion alignment.
-- **Native Ultrawide (`21:9` / `32:9`)** (`aspect = wide` in `config/graphics.ini`, the launcher, or PC Settings):
+- **Native Ultrawide (`21:9` / `32:9`)** (`aspect_ratio = auto` in `config/graphics.ini`, the launcher, or PC Settings):
   Hor+ 3D rendering, widened post-effect / DoF buffers, centered 16:9 HUD & menus, and 16:9 letterboxed movies.
 - **HDR output** (`hdr = auto | on | off`, HDR10 / scRGB, configurable paper white and peak brightness).
 - **Online & LAN Tag Climax multiplayer** ([docs/MULTIPLAYER.md](docs/MULTIPLAYER.md)): bridges *Bayonetta 2*'s
@@ -58,8 +57,8 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
   other weapon set, also in the middle of a fight.
 - **Cutscene stability fixes**: safely releases and rebinds actors deleted mid-cutscene while respecting package unload
   countdowns.
-- **Single-window SDL3 + RmlUi launcher** (`launcher/`) plus single-binary Rust build tool (`tools/mrbuild`) with zero
-  Python dependency.
+- **Single-window SDL3 + RmlUi launcher** plus single-binary Rust build tool (`agbuild`) with zero Python dependency,
+  both from `affogato/`.
 
 ## Requirements
 
@@ -73,30 +72,35 @@ Everything derived from your dump is generated locally into `targets/`, `build/`
 
 ## Quick Start
 
-### 1. Build `mrbuild`
+### 1. Get the source and build `agbuild`
+
+[Affogato](https://github.com/Zexyen/Affogato), the runtime, build tool and launcher Moon River shares with other ports, is a
+git submodule, so clone with it (in a clone made without it: `git submodule update --init`).
 
 ```bash
-cargo build --release --manifest-path tools/mrbuild/Cargo.toml
+git clone --recurse-submodules https://github.com/Zexyen/Moon-River
+cd Moon-River
+cargo build --release --manifest-path affogato/tools/agbuild/Cargo.toml
 ```
 
 ### 2. Recompile your Bayonetta 2 dump
 
 ```bash
 # Directly from your NSP/XCI files:
-./tools/mrbuild/target/release/mrbuild setup --dump <base.nsp|.xci> --update <update-1.2.nsp> [--keys <prod.keys>] [--title-keys <title.keys>]
+./affogato/tools/agbuild/target/release/agbuild setup --dump <base.nsp|.xci> --update <update-1.2.nsp> [--keys <prod.keys>] [--title-keys <title.keys>]
 
 # Or from an already-extracted dump folder:
-./tools/mrbuild/target/release/mrbuild setup --dump /path/to/your/bayonetta2/dump
+./affogato/tools/agbuild/target/release/agbuild setup --dump /path/to/your/bayonetta2/dump
 ```
 
-`mrbuild setup` verifies your dump, extracts ExeFS/RomFS from NSP/XCI (or copies/moves an extracted folder), converts NSOs to ELFs, applies any mods in `mods/`, extracts SDK 3.6.0 / NVN tables
+`agbuild setup` verifies your dump, extracts ExeFS/RomFS from NSP/XCI (or copies/moves an extracted folder), converts NSOs to ELFs, applies any mods in `mods/`, extracts SDK 3.6.0 / NVN tables
 and lifts pure SDK routines, lifts `main.elf` to C with Bayonetta 2's post-lift patches, compiles everything in
-parallel, and links `build/game.so`, `build/libmoonriver.so`, and `build/moon-river-game`.
+parallel, and links `build/game.so`, `build/libaffogato.so`, and `build/moon-river-game`.
 
 ### 3. Build the launcher (optional)
 
 ```bash
-cmake -S launcher -B build/launcher -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake -S affogato/launcher -B build/launcher -G Ninja -DCMAKE_BUILD_TYPE=Release
 cmake --build build/launcher
 ./build/moon-river-launcher
 ```
@@ -126,11 +130,13 @@ an `.AppImage` of the same folder (unpacked by RecompLauncher on install, or cop
 
 | Path | Description |
 |---|---|
-| `games/bayonetta2/` | Bayonetta 2 v1.2 dump hashes, SDK 3.6.0 lift roots, frame-counter & smoothing tables, Rust post-lift patcher (`post_lift.rs`), and game shim helpers (`game_shim_eh.c`). |
-| `tools/mrbuild/` | Standalone Rust build tool (dump check, NSO→ELF, SDK/NVN table & proc discovery, AArch64→C lifter, parallel compiler, linker). |
-| `runtime/` | Shared Switch HLE runtime (`nn::*` services, NVN→Vulkan/GL renderer, audio, SDL3 input, PC settings menu). |
-| `launcher/` | C++17 SDL3 + RmlUi launcher UI. |
-| `tests/`, `tools/lifter-check/` | Unit tests and Unicorn-based lifter verification. |
+| `games/bayonetta2/` | What is true of this game only: its names and settings (`runtime/project.h`), dump hashes and post-lift patches (`agbuild/`), SDK 3.6.0 lift roots and frame-counter & smoothing tables (`lifter/`), game shim helpers, button prompts and achievements (`runtime/`), the launcher's screens and icon (`launcher/`). |
+| `affogato/` | [Affogato](https://github.com/Zexyen/Affogato) at a released version: the build tool (`tools/agbuild`: dump check, NSO→ELF, SDK/NVN table & proc discovery, AArch64→C lifter, parallel compiler, linker), the Switch HLE runtime (`runtime/`: `nn::*` services, NVN→Vulkan/GL renderer, audio, SDL3 input, PC settings menu) and the C++17 SDL3 + RmlUi launcher (`launcher/`). |
+| `config/` | Default `graphics.ini` and `controllers.ini` (every key is documented inline). |
+| `tests/` | Tests of the game's own code; Affogato tests the shared code (`affogato/tests/run.sh`). |
+
+A fix to the shared code goes to Affogato first and comes here with its next version: check that version out in `affogato/`,
+set the same one in `.github/workflows/release.yml`, and commit both.
 
 ## Licence and Credits
 

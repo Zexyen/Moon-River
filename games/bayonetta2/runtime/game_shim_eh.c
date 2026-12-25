@@ -1,7 +1,4 @@
-/* Shim of the game DLL generated WITH landing-pad resume entries (tools/mrbuild/src/lifter/eh.rs).
- * Everything of game_shim.c, plus what the exception unwinder needs from main: the resume table, the host's
- * nro_catch_call for functions with a catch handler, and Bayonetta 2's game-specific patch helpers called from
- * the lifted code (games/bayonetta2/mrbuild/post_lift.rs):
+/* Bayonetta 2's part of the game library: the helpers called from the lifted code (games/bayonetta2/agbuild/post_lift.rs):
  *   - Findings 146 & 150: cutscenes release deleted characters and rebind safely when no package is unloading;
  *   - Finding 148: action prompt ring crescent rotates to match printed-letter button positions;
  *   - Findings 107, 113, 114, 129, 134, 136, 139, 144: >60 fps (up to 120 fps) clock, smart tick counters,
@@ -11,7 +8,7 @@
  *
  * Uses only standard C / UCRT symbols and avoids TLS runtime dependencies so it links cleanly into both
  * Linux game.so and Windows -nostdlib game.dll (UCRT only). */
-#include "game_shim.c"
+#include "game_shim_eh.h"
 #include "rebind.h"
 #include "mash_assist.h"
 #include "dpad_weapons.h"
@@ -21,37 +18,17 @@
 #include <string.h>
 #include <time.h>
 
-typedef struct { uint64_t lp; void (*fn)(Ctx *, uint64_t); } NroResume;
-extern const NroResume resume_table_main[];
-extern const int resume_count_main;
-
-static void (*host_catch_call)(Ctx *, void (*)(Ctx *, uint64_t));
-void nro_catch_call(Ctx *c, void (*body)(Ctx *, uint64_t)) { host_catch_call(c, body); }
-
-__declspec(dllexport) void game_eh_bind(void (*catch_call)(Ctx *, void (*)(Ctx *, uint64_t)), const NroResume **table, int *count) {
-    host_catch_call = catch_call;
-    *table = resume_table_main;
-    *count = resume_count_main;
-}
-
-/* What the runtime's FSR pass (runtime/nvn_vk_fsr.c) tells the game while it runs. */
-__declspec(dllexport) volatile int game_fsr_w, game_fsr_h, game_fsr_phases;
-
-typedef struct { volatile uint64_t dst, prev; } GameMvPair;
-__declspec(dllexport) GameMvPair game_mv_pairs[1 << 16];
-
-/* [moonriver] Rich Presence state (runtime/achievements.c): chapter (-1 in menus, 0 Records of Time,
+/* [moonriver] Rich Presence state (achievements.c): chapter (-1 in menus, 0 Records of Time,
  * 1..17 story chapters, 22..26 Witch Trials I-V), difficulty (0..3), verse (0: none), reserved. */
 __declspec(dllexport) volatile int game_presence[4] = {-1, 0, 0, 0};
 
-/* [moonriver] Gameplay controller button rebinding (runtime/rebind.h, games/bayonetta2/runtime/prompts.c).
- * game_rebind[logical] = physical Pro button 0..15; game_rebind_on = 1 while active for a controller;
- * game_control_type = the save's built-in Control Type (0=A..3=D) reported back to PC Settings. */
+/* The player's button bindings for the game's own prompts (rebind.h; prompts.c writes them): game_rebind[logical] =
+ * physical Pro button, game_rebind_on = 1 while they differ from the game's and a controller is in use. game_in_play: no menu
+ * is open, so the pad layer applies the bindings (prompts_in_play). */
 __declspec(dllexport) volatile uint8_t game_rebind[16] = {
     0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15
 };
-__declspec(dllexport) volatile int game_rebind_on;
-__declspec(dllexport) volatile int game_control_type;
+__declspec(dllexport) volatile int game_rebind_on, game_in_play;
 
 /* ============================================================================
  * 0. Recomp Achievements (docs/ACHIEVEMENTS.md)
@@ -61,8 +38,11 @@ __declspec(dllexport) volatile int game_control_type;
 static uint64_t g_ach_ms_seen, g_ach_ms_sent;
 static int g_ach_defined, g_ach_env = -1;
 
+/* achievements.c achievements_event, once it has started */
+__declspec(dllexport) void (*volatile game_ach_event)(int, uint32_t, const char *, const char *, uint32_t);
+
 static int ach_active(void) {
-    if (!host.ach_event) return 0;
+    if (!game_ach_event) return 0;
     if (g_ach_env < 0) { const char *e = getenv("RL_SESSION"); g_ach_env = e && e[0]; }
     return g_ach_env;
 }
@@ -95,7 +75,7 @@ static void presence_tick(Ctx *c) {
 }
 
 static void achieve_define_all(void) {
-    host.ach_event(ACH_EV_READY, 0, NULL, NULL, 0);
+    game_ach_event(ACH_EV_READY, 0, NULL, NULL, 0);
     g_ach_defined = 1;
 }
 
@@ -135,8 +115,8 @@ static void achieve_eval_milestones(int live) {
             uint64_t bit = 1ull << i;
             if ((added & bit) && !(g_ach_ms_sent & bit)) {
                 g_ach_ms_sent |= bit;
-                if (live) host.ach_event(ACH_EV_UNLOCK, MR_ACH_BASE + i, NULL, NULL, 0);
-                else host.ach_event(ACH_EV_BITFIELD, MR_ACH_BASE + i, NULL, NULL, n_new);
+                if (live) game_ach_event(ACH_EV_UNLOCK, MR_ACH_BASE + i, NULL, NULL, 0);
+                else game_ach_event(ACH_EV_BITFIELD, MR_ACH_BASE + i, NULL, NULL, n_new);
             }
         }
     }
@@ -155,7 +135,7 @@ void recomps_ach_tick(Ctx *c) {
     unsigned f = tick_frame++;
     if (!g_ach_defined) achieve_define_all();
     if ((f & 63) == 0) achieve_eval_milestones(0);
-    host.ach_event(ACH_EV_FRAME, 0, NULL, NULL, 0);
+    game_ach_event(ACH_EV_FRAME, 0, NULL, NULL, 0);
 }
 
 /* ============================================================================
@@ -454,7 +434,7 @@ void recomps_prompt_ring(uint64_t at, uint32_t mask) {
     if (game_rebind_on) {
         uint8_t r[16];
         for (int i = 0; i < 16; i++) r[i] = game_rebind[i];
-        if (rb_valid(r)) phys = rb_to_pad(r, mask);
+        phys = rb_to_pad(r, mask);
     }
     if (phys == mask && t[0] == 0x40 && t[1] == 0x80 && t[2] == 0x10 && t[3] == 0x20) return;
     if (!phys || (phys & ~0xf0u)) return;                  /* bound to a shoulder, stick or D-pad: no place on the ring */
@@ -862,7 +842,7 @@ int recomps_slowmo_align(Ctx *c) {
  * own 60 fps mode (interval 1, real-time step 1.0, f_71007b47c0() == 1). */
 static int recomps_cutscene_60_on(void) {
     if (recomps_uncap_on()) return 0;
-    const char *e = getenv("MR_CUTSCENE_FPS");
+    const char *e = getenv("AG_CUTSCENE_FPS");
     return e && atoi(e) == 60;
 }
 
@@ -981,7 +961,7 @@ void recomps_vert_plus_fov(Ctx *c, int frustum) {
 }
 
 /* ============================================================================
- * 5. Gameplay controller button rebinding (runtime/rebind.h)
+ * 5. Gameplay controller button rebinding (rebind.h)
  * ============================================================================ */
 static void rebind_snapshot(uint8_t out[16]) {
     for (int i = 0; i < 16; i++) out[i] = game_rebind[i];
@@ -1007,7 +987,6 @@ static int rebind_gameplay_focus(void) {
  * (Bullet Climax and weapon 360+P/K spin moves) without touching the left stick or WASD movement, and without
  * requiring a re-lift of main. Clamping to 5 survives even 15 fps (recomps_fps_ci max step 4) and leaves any longer
  * WASD timer (22 frames) untouched. */
-__declspec(dllexport) volatile int game_mouse_spin;
 static void mouse_spin_tick(void) {
     if (!game_mouse_spin || !rebind_gameplay_focus()) return;
     uint64_t pm = rd64(0x71018668f8ULL);
@@ -1029,7 +1008,6 @@ static void mouse_spin_tick(void) {
  * the signs at camera + 1092 and + 1096, the pitch limit at + 2132), none while R3 (camera reset) is held, as for the stick;
  * site 0 (0x710093c308), the "stick in use" test (s2 the stick's x, s1 200): a moving mouse puts a resting stick just past the
  * dead zone, so the camera knows it is being steered. */
-__declspec(dllexport) volatile int game_mouse_cam[2], game_mouse_cam_live;
 static int g_mouse_cam_ran, g_mouse_cam_moved;
 void recomps_mouse_cam(Ctx *c, int site) {
     if (c->x[20] != c->x[19] + 2232ULL) return;            /* a camera on the left stick */
@@ -1054,14 +1032,13 @@ static void mouse_cam_tick(void) {                          /* once a frame: an 
     g_mouse_cam_ran = 0;
 }
 
-/* [moonriver] Mash assist (issue #140, runtime/mash_assist.h; [general] mash_assist of controllers.ini, off by default).
+/* [moonriver] Mash assist (issue #140, mash_assist.h; [general] mash_assist of controllers.ini, off by default).
  * f_7100d353e0 is the per-frame update of the mash prompt's HUD (the button and its MEGATON count in a Torture Attack; it
  * loads hud1_qte_01 / hud1_qte_02): + 8 in use, + 336 its state (0 loading, 1 and 2 taking presses, 3 leaving), + 404 set
  * once it is done, + 428 the presses counted. It calls here while the prompt is up (post_lift.rs MASH_SITES); the frame's
  * pad words are then rewritten for a held face button, so the rest of the game's input is never touched. */
-__declspec(dllexport) volatile int game_mash_assist;       /* nnhid.c: [general] mash_assist is on */
 static int g_mash_live;                                     /* pad frames the prompt still counts as up */
-static int mash_log(void) { static int on = -1; if (on < 0) on = getenv("MR_MASH_LOG") != NULL; return on; }     /* test aid */
+static int mash_log(void) { static int on = -1; if (on < 0) on = getenv("AG_MASH_LOG") != NULL; return on; }     /* test aid */
 void recomps_mash_hud(uint64_t hud) {
     uint32_t st = rd32(hud + 336ULL);
     if ((st == 1u || st == 2u) && !rd32(hud + 404ULL)) g_mash_live = 2;
@@ -1079,7 +1056,7 @@ static void mash_tick(uint64_t pad) {
     for (uint64_t i = 0; i < 4; i++) if (rd32(pad + i * 4ULL) != w[i]) wr32(pad + i * 4ULL, w[i]);
 }
 
-/* [moonriver] D-pad weapon sets (issue #162, runtime/dpad_weapons.h; [general] dpad_weapon_sets of controllers.ini, off by
+/* [moonriver] D-pad weapon sets (issue #162, dpad_weapons.h; [general] dpad_weapon_sets of controllers.ini, off by
  * default). The game has two sets (0 A, 1 B), so a stored pair replaces the one not in use and the game's own swap brings it out.
  *   save + 0xa3a0 + set * 8 + slot * 4: the weapon ids (slot 0 hands, 1 feet); + 0xa3d0 / + 0xa3d4 the set in use / asked for,
  *   as player + 10592 / + 10596 (2 in cutscenes); + 0xa46c the weapons owned, one bit an id, the highest bit first.
@@ -1183,56 +1160,17 @@ static void dpad_tick(Ctx *c, uint64_t pad) {
 
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
-    static int s_was_active;
-    static uint32_t s_prev_out;
-
     mouse_spin_tick();
     mouse_cam_tick();
-
-    uint64_t save = rd64(0x71018668d0ULL);
-    if (save) {
-        uint32_t ct = rd32(save + 292ULL);
-        game_control_type = ct < 4u ? (int)ct : 0;
-    }
-
+    game_in_play = rebind_gameplay_focus();
     uint64_t pad = rd64(0x7101866998ULL);
     if (!pad) return;
-
-    int active = game_rebind_on && rebind_gameplay_focus();
-    if (active) {
-        uint8_t r[16];
-        rebind_snapshot(r);
-        if (!rb_valid(r)) { s_was_active = 0; mash_tick(pad); dpad_tick(c, pad); return; }
-        uint32_t held = rd32(pad + 0ULL);
-        uint32_t rep  = rd32(pad + 12ULL);
-        uint32_t out  = rb_to_game(r, held);
-        uint32_t trig = 0, rel = 0, out_rep = 0;
-        if (s_was_active) {
-            uint32_t diff = s_prev_out ^ out;
-            trig = diff & out;
-            rel  = diff & s_prev_out;
-            out_rep = (rb_to_game(r, rep) & out) | trig;
-        }
-        s_prev_out = out;
-        s_was_active = 1;
-        wr32(pad + 0ULL,  out);
-        wr32(pad + 4ULL,  trig);
-        wr32(pad + 8ULL,  rel);
-        wr32(pad + 12ULL, out_rep);
-    } else if (s_was_active) {
-        /* Suppress edges on the exact gameplay -> menu transition frame so a rebound Pause/Subscreen
-         * button does not also fire Confirm/Cancel on frame 1 of the newly opened menu. */
-        wr32(pad + 4ULL,  0u);
-        wr32(pad + 8ULL,  0u);
-        wr32(pad + 12ULL, 0u);
-        s_was_active = 0;
-    }
     mash_tick(pad);
     dpad_tick(c, pad);
 }
 
 /* Called at the end of f_7100d900c8 and f_7100d900dc: when custom rebinding is active, gameplay
- * queries see Type A's action table (so rb_to_game matches 100%), while the HUD Umbran Climax
+ * queries see Type A's action table (what the bindings page names), while the HUD Umbran Climax
  * badge (L/R/ZL/ZR sprites only) follows whichever shoulder button Umbran Climax is bound to. */
 void recomps_rebind_action(Ctx *c, int for_p1) {
     if (!game_rebind_on || !for_p1) return;
@@ -1286,7 +1224,6 @@ void recomps_rebind_guide_entry(Ctx *c) {
     else if (!rebind_gameplay_focus()) return;
     uint8_t r[16];
     rebind_snapshot(r);
-    if (!rb_valid(r)) return;
     c->x[0] = rb_btn_id(r, id);
 }
 
@@ -1295,7 +1232,6 @@ void recomps_rebind_combo_id(Ctx *c) {
     if (!game_rebind_on) return;
     uint8_t r[16];
     rebind_snapshot(r);
-    if (!rb_valid(r)) return;
     c->x[8] = rb_btn_id(r, (uint32_t)c->x[8]);
 }
 
@@ -1360,10 +1296,9 @@ uint32_t recomps_sf_hand_handle(uint64_t player, uint32_t set2_handle) {
  *   - multi-level models (max_lod > 0) culled by LostDistRate (lod == -1 with
  *     auto-LOD bit 31 set) stay at 0 so far detailed models stay drawn, while
  *     single-level props keep their distance cut. */
-__declspec(dllexport) volatile int game_model_lod;         /* 0 = unread, 1 = game, 2 = highest (pcmenu.c toggles live) */
 static int model_lod_highest(void) {
     if (!game_model_lod) {
-        const char *e = getenv("MR_MODEL_LOD");
+        const char *e = getenv("AG_MODEL_LOD");
         int hi = 0;
         if (e) {
             const char *t = "highest";

@@ -11,16 +11,12 @@
 /mods/
 /notes/
 /config/*.bak
-/runtime/obj_host/
-# left in older checkouts by the Python tools (gone since #110): the first is made from the dump, so never commit it
-/lifter/eh_main_tables.json
-**/__pycache__/
-# runtime/gen/: written by mrbuild tables from the dump
-/runtime/gen/
+# left in checkouts from before affogato/ (runtime/gen/ is made from the dump, so never commit it)
+/runtime/
+/lifter/
+/tools/
 *.elf
 *.nso
-!/tools/mrbuild/testdata/fake_main/main.nso
-!/tools/mrbuild/testdata/fake_main/sdk.nso
 *.nca
 *.nsp
 *.xci
@@ -35,8 +31,9 @@
 *.a
 *.dll
 *.exe
-# mrbuild runtimes: the vendors' upscaler files and licences, downloaded on the player's PC (never committed)
+# the runtimes: the vendors' upscaler files and licences, downloaded on the player's PC (never committed)
 /libnvidia-ngx-*.so.*
 /LICENSE-NVIDIA-RTX-SDKS.txt
 /LICENSE-AMD-FSR-SDK.md
+/LICENSE-INTEL-XESS-SDK.txt
 /.*.download
