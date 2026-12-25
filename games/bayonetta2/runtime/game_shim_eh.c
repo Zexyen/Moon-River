@@ -1383,3 +1383,14 @@ void recomps_model_lod(uint64_t model) {
     if (lod > 0 || (lod == -1 && max_lod > 0 && (flags & 0x80000000u)))
         wr8(model + 685ULL, 0U);
 }
+
+/* White box at a verse end (issue #166). A new UI layout (0x7100b9f7f8) gets its elements (0x410 bytes each) from a
+ * game heap that is not cleared, and sets everything but their final matrix and colours: those come with the first
+ * update. The kill effect is drawn one frame before that update, so its full-screen quad showed whatever the memory
+ * held, often opaque white. Clear the elements: alpha 0 makes the game's own draw skip them until the first update.
+ * RECOMPS_LAYOUT_FIX=0 restores the game's own. */
+void recomps_layout_clear(uint64_t elems, uint32_t count) {
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("RECOMPS_LAYOUT_FIX"); on = !e || atoi(e); }
+    if (on) memset((void *)elems, 0, (size_t)count * 0x410);
+}
