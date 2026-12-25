@@ -115,6 +115,11 @@ jobs:
           clang -O2 -Wall -Wextra -Werror -I runtime tests/mash_assist_test.c -o "$RUNNER_TEMP/mash_assist_test"
           "$RUNNER_TEMP/mash_assist_test"
 
+      - name: D-pad weapon sets (runtime/dpad_weapons.h, issue #162)
+        run: |
+          clang -O2 -Wall -Wextra -Werror -I runtime tests/dpad_weapons_test.c -o "$RUNNER_TEMP/dpad_weapons_test"
+          "$RUNNER_TEMP/dpad_weapons_test"
+
       - name: Language selection (games/bayonetta2/runtime/language_pick.h)
         run: |
           clang -O2 -Wall -I games/bayonetta2/runtime tests/language_pick_test.c -o "$RUNNER_TEMP/language_pick_test"

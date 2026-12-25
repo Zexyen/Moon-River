@@ -16,6 +16,7 @@
 #include "nnpad.h"
 #include "prompts.h"
 #include "mouse_spin.h"
+#include "dpad_weapons.h"
 
 #define A0 (c->x[0])
 #define A1 (c->x[1])
@@ -571,6 +572,33 @@ void display_mouse_want(int on); void display_mouse_take(int *dx, int *dy);     
 extern __declspec(dllimport) volatile int game_mouse_spin;                       /* game_shim_eh.c (issue #58) */
 int nnpad_mash_assist(void);                            /* nnpad_sdl.c (issue #140) */
 extern __declspec(dllimport) volatile int game_mash_assist;                      /* game_shim_eh.c (issue #140) */
+int nnpad_dpad_weapons(int pair[4]);                    /* nnpad_sdl.c (issue #162) */
+int nnpad_dpad_pair_set(int dir, int pair);
+void pcmenu_toast(const char *text);                    /* pcmenu.c */
+extern __declspec(dllimport) volatile int game_dpad_weapons, game_dpad_pair[4], game_dpad_event;     /* game_shim_eh.c (issue #162) */
+/* [moonriver] D-pad weapon sets (issue #162): what the game library did last goes on screen, a pair it stored into
+ * controllers.ini, and the library follows the settings */
+static void dpad_weapons_sync(void) {
+    static const char *const dir[4] = {"Up", "Down", "Left", "Right"};
+    int pair[4], ev = game_dpad_event;
+    if (ev) {
+        int d = ev >> 4 & 3, set = ev >> 6 & 1;
+        char t[96] = "";
+        game_dpad_event = 0;
+        switch (ev & 15) {
+        case DPAD_STORED: snprintf(t, sizeof t, nnpad_dpad_pair_set(d, ev >> 8 & 0xffff) ? "Weapons stored on D-pad %s" : "Weapons stored on D-pad %s for now (controllers.ini cannot be written)", dir[d]); break;
+        case DPAD_LOADED: snprintf(t, sizeof t, "D-pad %s loaded into set %c", dir[d], 'A' + set); break;
+        case DPAD_EMPTY: snprintf(t, sizeof t, "D-pad %s is empty: hold it to store your weapons", dir[d]); break;
+        case DPAD_NOT_OWNED: snprintf(t, sizeof t, "D-pad %s: this save does not have those weapons", dir[d]); break;
+        case DPAD_NOT_NOW: snprintf(t, sizeof t, "Weapons cannot be loaded right now"); break;
+        }
+        printf("dpad weapons: %s (weapons %d/%d)\n", t, ev >> 8 & 255, ev >> 16 & 255);
+        pcmenu_toast(t);
+    }
+    int on = nnpad_dpad_weapons(pair);
+    for (int i = 0; i < 4; i++) game_dpad_pair[i] = pair[i];
+    game_dpad_weapons = on;
+}
 static MouseSpin g_mouse_spin;
 static int g_used = -1;                                     /* the device player 1 used last: 0 pad, 1 keyboard / mouse, -1 none yet */
 static int mouse_stick(int *ox, int *oy, int *ax, int *ay) {
@@ -681,6 +709,7 @@ static void fill_pad(uint64_t out, uint32_t id, int style_is_fullkey) {
     if (id == 0) {                                            /* which device player 1 uses now: button prompts follow it (nnpad_button_prompts) */
         if (prompts_used >= 0 && prompts_used != g_used) { g_used = prompts_used; nnpad_prompts_used(g_used); }
         if (!g_pad_test) game_mash_assist = nnpad_mash_assist();   /* [moonriver] issue #140: the game library follows [general] mash_assist */
+        if (!g_pad_test) dpad_weapons_sync();
         if (!g_pad_test) prompts_menu_swap_tick();            /* [moonriver] keep in-game menu confirm/cancel masks & guide icons in sync with swap_confirm */
     }
     if (id == 0) record_or_replay(&buttons, &lx, &ly);
