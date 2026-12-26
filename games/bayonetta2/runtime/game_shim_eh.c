@@ -815,14 +815,16 @@ int recomps_cine_end_early(Ctx *c) {
     return (double)cine_st[s].excess + cine_st[s].delta < (double)((int32_t)(uint32_t)c->x[11] - (int32_t)(uint32_t)c->x[10]) - 1e-3;
 }
 
-/* Slow motion of time channel 0 (Finding 144) */
+/* Slow motion of time channel 0 (Finding 144), above 60 fps and in cutscene_fps=60 cutscenes (issue #170). The game counts
+ * its timer per update and ends it with half of what is left to the next even frame, which is all of it at the console's
+ * step of 2.0. At a step of 1.0 the slow motion was half as long, then each update did half of the rest: the picture froze. */
 int recomps_slowmo_fix(void) {
-    static int v = -1;
-    if (v < 0) { const char *e = getenv("RECOMPS_SLOWMO_FIX"); v = recomps_uncap_on() ? (e ? atoi(e) : 2) : 0; }
-    return v;
+    static int env = -1;
+    if (env < 0) { const char *e = getenv("RECOMPS_SLOWMO_FIX"); env = e ? atoi(e) : 2; }
+    return recomps_uncap_on() || (g_cutscene_want_30 && recomps_cutscene_60_on()) ? env : 0;
 }
 void recomps_slowmo_timer(Ctx *c) {
-    float k = (rd32(rd64(0x71018668e0ULL) + 4) >> 5 & 1) ? 2.0f : 1.0f;
+    float k = ((rd32(rd64(0x71018668e0ULL) + 4) >> 5 & 1) || g_cutscene_want_30) ? 2.0f : 1.0f;
     c->v[2].f[0] = c->v[2].f[0] * recomps_uncap_f(rd64(0x7101867708ULL) + 200) / k;
 }
 int recomps_slowmo_align(Ctx *c) {
