@@ -246,7 +246,24 @@ void recomps_evfix_slot(Ctx *c, uint64_t slot) {
     }
 }
 
+/* The kind-0 cutscene that was still running when the room last changed, until it is gone (issue #172). */
+static uint64_t evflt_carried;
+static void evflt_track_room(void) {
+    static uint32_t room;
+    uint64_t rm = rd64(0x71018669e8ULL), ev[72];
+    uint32_t now = rm ? rd32(rm + 44ULL) : 0;
+    if (evflt_carried && rd32(evflt_carried + 20ULL) != 3u && rd32(evflt_carried + 20ULL) != 4u) evflt_carried = 0;
+    if (now == room) return;
+    room = now;
+    evflt_carried = 0;
+    int n = evfix_events(ev, 72);
+    for (int i = 0; i < n; i++)
+        if (ev[i] && (rd32(ev[i]) & 0x80000001u) == 1u && rd32(ev[i] + 4ULL) == 0u && rd32(ev[i] + 20ULL) == 3u)
+            evflt_carried = ev[i];
+}
+
 void recomps_evfix_test(Ctx *c) {
+    evflt_track_room();
     static int ev = -2, at, slot, after;
     static unsigned long long upd, started;
     static uint64_t scene;
@@ -389,14 +406,22 @@ int recomps_evflt_other_cutscene(uint64_t ev) {
  * the next update, leaving Bayonetta invisible for all of 0/4010 (and deleting shared actors like
  * f0178 out from under 0/4010). Waiting until the outgoing kind-0 cutscene finishes its teardown
  * (bounded to 16 updates so it can never stall) restores the console's non-overlapping handoff.
+ * An event of another kind may overlap a kind-0 cutscene, so it only waits for one that is ending: one carried
+ * over a room change (issue #172). Ch. V's 0/2250 changes the room to 275 just before its end, and 2/3 (Loki runs)
+ * starts there. At 30 fps that is one update after 0/2250's teardown; at 60 it was the same update and Loki stayed
+ * invisible for the scene, at 120 it was before the teardown and he fell through the floor.
  * RECOMPS_EVDEFER_FIX=0 disables only this guard for A/B testing. */
 int recomps_evflt_defer_start(uint64_t slot) {
     static int on = -1;
     if (on < 0) { const char *e = getenv("RECOMPS_EVDEFER_FIX"); on = e ? atoi(e) : evflt_fix_on(); }
-    if (!on || !slot || rd32(slot + 4ULL) != 0u) return 0;
+    if (!on || !slot) return 0;
     uint64_t ev[72];
-    int n = evfix_events(ev, 72);
-    int other_running = 0;
+    int other_running = 0, n = 0;
+    if (rd32(slot + 4ULL) == 0u) n = evfix_events(ev, 72);
+    else if (evflt_carried && evflt_carried != slot)
+        /* +28 is 4 in state 4 only for the rest of the update that did the teardown (0x7100e1c3ec) */
+        other_running = rd32(evflt_carried + 20ULL) == 3u ||
+                        (rd32(evflt_carried + 20ULL) == 4u && rd32(evflt_carried + 28ULL) == 4u);
     for (int i = 0; i < n; i++) {
         uint64_t s = ev[i];
         if (!s || s == slot) continue;
