@@ -165,6 +165,21 @@ int main(int argc, char **argv) {
         assert(mr_ach_eval(&s) == ((1ull << 38) | (1ull << 39) | (1ull << 40) | (1ull << 41) | (1ull << 42) | (1ull << 43) | all_wt));
     }
 
+    /* 1c. Only state 3 is a clear: 2 is a chapter seen in the chapter list, on every difficulty */
+    assert(mr_ach_record(0, 0) == -1 && mr_ach_record(0, 1) == -1 && mr_ach_record(0, 2) == -1);
+    assert(mr_ach_record(0, 3) == 0 && mr_ach_record(MR_ACH_MEDAL_GOLD, 3) == MR_ACH_MEDAL_GOLD);
+
+    /* 1d. mr_ach_clear_bit() is the bit mr_ach_eval() sets for that chapter */
+    assert(!mr_ach_clear_bit(0) && !mr_ach_clear_bit(18) && !mr_ach_clear_bit(27));
+    for (uint32_t i = 0; i < MR_ACH_STORY_CHAPTERS + MR_ACH_WITCH_TRIALS; i++) {
+        MrAchSnapshot s;
+        memset(&s, 0, sizeof s);
+        memset(s.story, -1, sizeof s.story);
+        uint32_t t = i - MR_ACH_STORY_CHAPTERS;
+        if (i < MR_ACH_STORY_CHAPTERS) s.story[i][0] = 0; else s.witch_trial_cleared[t] = 1;
+        assert(mr_ach_eval(&s) == mr_ach_clear_bit(i < MR_ACH_STORY_CHAPTERS ? mr_ach_story_chapters[i] : mr_ach_witch_trial_chapters[t]));
+    }
+
     /* 2. Presence formatting */
     char buf[256];
     achievements_format_presence(buf, sizeof buf, (int[]){-1, 0, 0, 0});
