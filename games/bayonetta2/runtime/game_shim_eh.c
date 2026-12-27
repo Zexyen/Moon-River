@@ -35,7 +35,7 @@ __declspec(dllexport) volatile int game_rebind_on, game_in_play;
  * ============================================================================ */
 #include "achievements.h"
 
-static uint64_t g_ach_ms_seen, g_ach_ms_sent;
+static uint64_t g_ach_ms_seen;
 static int g_ach_defined, g_ach_env = -1;
 
 /* achievements.c achievements_event, once it has started */
@@ -81,11 +81,7 @@ static void achieve_define_all(void) {
 
 static int8_t achieve_read_chapter(uint64_t save_obj, uint32_t diff, uint32_t ch) {
     uint64_t slot = save_obj + 500ULL + (uint64_t)diff * 0x804ULL + (uint64_t)ch * 0x4cULL;
-    uint8_t medal = rd8(slot + 16ULL);
-    if (medal >= MR_ACH_MEDAL_STONE && medal <= MR_ACH_MEDAL_PURE_PLATINUM) return (int8_t)medal;
-    uint32_t state = rd32(slot + 68ULL);
-    if (state == 2u || state == 3u) return 0;
-    return -1;
+    return mr_ach_record(rd8(slot + 16ULL), rd32(slot + 68ULL));
 }
 
 static void achieve_eval_milestones(int live) {
@@ -113,8 +109,7 @@ static void achieve_eval_milestones(int live) {
         uint32_t n_new = (uint32_t)__builtin_popcountll(added);
         for (uint32_t i = 0; i < MR_ACH_COUNT; i++) {
             uint64_t bit = 1ull << i;
-            if ((added & bit) && !(g_ach_ms_sent & bit)) {
-                g_ach_ms_sent |= bit;
+            if (added & bit) {
                 if (live) game_ach_event(ACH_EV_UNLOCK, MR_ACH_BASE + i, NULL, NULL, 0);
                 else game_ach_event(ACH_EV_BITFIELD, MR_ACH_BASE + i, NULL, NULL, n_new);
             }
@@ -124,7 +119,8 @@ static void achieve_eval_milestones(int live) {
 }
 
 void recomps_ach_live_eval(Ctx *c) {
-    (void)c;
+    /* A chapter cleared again is earned live too: the launcher moves it up from Casual */
+    if (c->fn == 0x7100d943b4ULL) g_ach_ms_seen &= ~mr_ach_clear_bit((uint32_t)c->x[1]);
     achieve_eval_milestones(1);
 }
 

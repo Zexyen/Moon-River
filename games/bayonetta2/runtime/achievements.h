@@ -16,7 +16,7 @@
 
 /* Chapter award enum in Bayonetta 2 save records (save_obj + 500 + diff * 0x804 + ch * 0x4c + 16):
  * 0..2 = unplayed/none, 3 = Stone, 4 = Bronze, 5 = Silver, 6 = Gold, 7 = Platinum, 8 = Pure Platinum.
- * In MrAchSnapshot.story, -1 = unplayed, 0 = cleared (state 2/3 without medal), 3..8 = Stone..Pure Platinum. */
+ * In MrAchSnapshot.story, -1 = unplayed, 0 = cleared (state 3 without medal), 3..8 = Stone..Pure Platinum. */
 #define MR_ACH_MEDAL_STONE         3
 #define MR_ACH_MEDAL_BRONZE        4
 #define MR_ACH_MEDAL_SILVER        5
@@ -129,6 +129,20 @@ typedef struct {
     uint32_t bewitchments_mask;
     uint32_t weapons_mask;
 } MrAchSnapshot;
+
+/* A chapter record's MrAchSnapshot value. state (record + 68): 0 = locked, 1 = unlocked, 2 = seen in the chapter list
+ * (on every difficulty, f_7100d95f80), 3 = cleared (f_7100d943b4). */
+static inline int8_t mr_ach_record(uint8_t medal, uint32_t state) {
+    if (medal >= MR_ACH_MEDAL_STONE && medal <= MR_ACH_MEDAL_PURE_PLATINUM) return (int8_t)medal;
+    return state == 3u ? 0 : -1;
+}
+
+/* The mr_ach_eval() bit of clearing chapter ch, 0 = it has none */
+static inline uint64_t mr_ach_clear_bit(uint32_t ch) {
+    if (ch >= 1u && ch <= 17u) return 1ull << (ch - 1u);
+    if (ch >= 22u && ch <= 26u) return 1ull << (ch + 22u);
+    return 0;
+}
 
 static inline uint64_t mr_ach_eval(const MrAchSnapshot *s) {
     uint64_t mask = 0;
