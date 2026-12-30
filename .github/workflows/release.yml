@@ -20,4 +20,4 @@ permissions:
 
 jobs:
   release:
-    uses: Zexyen/Affogato/.github/workflows/release.yml@v0.13.5
+    uses: Zexyen/Affogato/.github/workflows/release.yml@v0.13.6
