@@ -412,7 +412,7 @@
     },
     {
       "id": "sharpness", "label": "Sharpness", "group": "Upscaling",
-      "help": "Sharpens the picture after the upscaler; needs Upscaling on.",
+      "help": "Sharpens the picture, with or without Upscaling.",
       "choices": [
         { "label": "Off", "set": { "sharpness": "0" } },
         { "label": "20 %", "set": { "sharpness": "20" } },
