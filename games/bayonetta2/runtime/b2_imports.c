@@ -142,6 +142,9 @@ static void nfp_StartDetection(Ctx *c) { if (!g_nfp_init || g_nfp_searching) { R
 static void nfp_StopDetection(Ctx *c) { if (!g_nfp_init || !g_nfp_searching) { RET(NFP_WRONG_STATE); return; } g_nfp_searching = 0; RET(0); }
 static void nfp_needs_tag(Ctx *c) { RET(NFP_WRONG_STATE); }
 
+/* the "recently played with" key. It works offline on the console, and Tag Climax closes the room it just made if this fails */
+static void friends_GetPlayHistoryKey(Ctx *c) { memset(P(0), 0, 0x40); RET(0); }
+
 #define AC(n) "_ZN2nn7account" n
 #define FR(n) "_ZN2nn7friends" n
 #define NFP(n) "_ZN2nn3nfp" n
@@ -166,8 +169,8 @@ static const ImportDef b2_imports[] = {
     {"_ZN2nn4nifm20SubmitNetworkRequestEv", nothing}, {"_ZN2nn4nifm22IsNetworkRequestOnHoldEv", ret0},
     {FR("10InitializeEv"), ret0}, {FR("6FriendC1Ev"), nothing}, {"_ZNK2nn7friends6Friend7IsValidEv", ret0}, {FR("12UserPresence6CommitEv"), ret0},
     {FR("13GetFriendListEPiPNS0_6FriendERKNS_7account3UidEiiRKNS0_12FriendFilterE"), friends_GetFriendList},
-    {FR("14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_"), unavailable},
-    {FR("29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb"), unavailable},
+    {FR("14AddPlayHistoryERKNS_7account3UidERKNS0_26PlayHistoryRegistrationKeyERKNS0_15InAppScreenNameESA_"), ret0},
+    {FR("29GetPlayHistoryRegistrationKeyEPNS0_26PlayHistoryRegistrationKeyERKNS_7account3UidEb"), friends_GetPlayHistoryKey},
     {"_ZNK2nn4util16BinaryFileHeader11IsRelocatedEv", util_IsRelocated},
     {"_ZN2nn4util16BinaryFileHeader13GetFirstBlockEv", util_GetFirstBlock}, {"_ZNK2nn4util16BinaryFileHeader13GetFirstBlockEv", util_GetFirstBlock},
     {"_ZN2nn4util16BinaryFileHeader18GetRelocationTableEv", util_GetRelocationTable},

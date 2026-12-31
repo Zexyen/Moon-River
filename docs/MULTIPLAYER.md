@@ -34,17 +34,22 @@ On Nintendo Switch, Tag Climax **Local Play** connects 2 consoles over an ad-hoc
 
 ## Hosting and Joining Tag Climax
 
+The game has no "Create Room" button. The host starts a game with the CPU, and the friend joins it.
+
 - **Host:**
-  1. In-game, open **Tag Climax → Local Play → Create Room** (Host).
-  2. Moon River automatically creates a Steam lobby (respecting `steam_lobby_privacy = friends | public | private`).
+  1. In-game, open **Tag Climax → Local Play**, confirm your character, then pick **With CPU** and confirm the CPU's character.
+  2. The room opens when you reach **Verse Select**. In Steam mode Moon River creates a Steam lobby for it (respecting `steam_lobby_privacy = friends | public | private`).
   3. Press **F1 → Multiplayer** to:
      - Check live room status (`Steam host (1/2)`),
      - Click **Invite Steam friends** to open the Steam Friends invite overlay, or
      - Click **Copy lobby code** to copy your `MR-...` code to the clipboard.
-- **Join:**
-  - **Via Steam Invite / Join Game:** Accept a friend's Steam invite or right-click **Join Game** on their profile (works both while the game is running and when launching via `+connect_lobby`), then open **Tag Climax → Local Play** to search — the invited room appears at the top of the list.
-  - **Via Lobby Code:** Copy the host's `MR-...` code (or `steam://joinlobby/...` URL), press **F1 → Multiplayer → Join from clipboard**, then open **Tag Climax → Local Play**.
-  - **Via Public Browse / LAN:** Open **Tag Climax → Local Play** directly; `nn::ldn::Scan` lists public Steam lobbies or LAN hosts.
+  4. When "You have received a co-op request" appears, press **Plus** and pick **Answer co-op request**, then confirm your character. Your friend replaces the CPU.
+- **Join** (once the host is at Verse Select):
+  1. In Steam mode, queue the host's room first. **Find Partner** only finds rooms by itself when the host sets `steam_lobby_privacy = public`, because Steam doesn't list friends-only and private lobbies.
+     - **Via Steam Invite / Join Game:** Accept a friend's Steam invite or right-click **Join Game** on their profile (works both while the game is running and when launching via `+connect_lobby`).
+     - **Via Lobby Code:** Copy the host's `MR-...` code (or `steam://joinlobby/...` URL) and press **F1 → Multiplayer → Join from clipboard**.
+  2. Open **Tag Climax → Local Play**, confirm your character and pick **Find Partner**. An invited room is at the top of the list, and LAN hosts show up without an invite.
+  3. Pick the host and wait for them to answer. If it says "Couldn't find a partner", the host isn't at Verse Select yet, so go back and pick **Find Partner** again.
 
 ## Configuration (`config/graphics.ini` and Environment Variables)
 
