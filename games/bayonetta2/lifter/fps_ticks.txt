@@ -188,6 +188,9 @@
 7100cfbad4 L_7100cfbb10 fs    UI +2964 countdown (-1/60 per pass)
 7100d0828c L_7100d083c0 fs    UI +0x44e4 countdown (-1/60 per pass)
 7100d68e6c L_7100d690e8 fs    +340 timer (+1/60 per pass)
+# issue #182: every screen fade counts its frames down here, so the fade to white after Loki picks a card took 0.32 s
+# at 120 fps instead of 0.65 s
+7100eb26f4 L_7100eb272c int  screen fade +20 frames left, stops at 0
 # Chapter Select 3D Card & UI animations (smooth fractional step)
 7100601964 L_7100601998 fsop       Chapter Select Card +1456 idle bobbing phase (+1.0, wraps at 80.0)
 7100601cac L_7100601cdc fs         Chapter Select Card bone +128 tilt-close (-5 deg/frame)

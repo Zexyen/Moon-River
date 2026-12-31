@@ -72,6 +72,16 @@ void recomps_layout_clear(uint64_t elems, uint32_t count);
 // 0x7100b9f7f8 (UI layout init) with the new element array in x8 and its count just loaded into x9.
 const LAYOUT_COUNT: &str = "L_7100b9f868: {  uint64_t a = c->x[19] + 0ULL; c->x[9] = (uint64_t)(rd32(a));  }";
 
+// (function, the +1 on the held count in x8, the pad's register, where the function goes when nothing repeats)
+const PAD_REPEAT_SITES: [(&str, &str, u32, &str); 2] =
+    [("7100d9eef4", "7100d9f614", 19, "7100d9f654"), ("7100d9f680", "7100d9f6ac", 0, "7100d9f6e4")];
+
+fn pad_repeat_hook(lab: &str, base: u32, end: &str) -> String {
+    format!(
+        "if (!recomps_fps_ci(c, 0x{lab}ULL, c->x[{base}] + 492ULL, (uint32_t)c->x[8], 1, 1)) goto L_{end};\nL_{lab}: c->x[8] ="
+    )
+}
+
 const FPS_TICKS_TXT: &str = include_str!("../lifter/fps_ticks.txt");
 const FPS_SMOOTH_TXT: &str = include_str!("../lifter/fps_smooth.txt");
 
@@ -1028,6 +1038,14 @@ pub fn post_lift(gen_dir: &Path, log: &mut dyn FnMut(String)) -> Result<(), Stri
         load_file(&fname, &mut modified)?;
         let ls = modified.get_mut(&fname).unwrap();
         replace_once(ls, LAYOUT_COUNT, &format!("{} recomps_layout_clear(c->x[8], (uint32_t)c->x[9]);", LAYOUT_COUNT))?;
+    }
+    // 3e''. Menu auto-repeat (issue #182): the pad counts the passes a button is held (+492) to repeat it. A pass with no
+    // 60 Hz frame due skips the test as well as the count, otherwise the same count would repeat twice.
+    for (fn_hex, lab, base, end) in PAD_REPEAT_SITES {
+        let fname = file_of(fn_hex)?;
+        load_file(&fname, &mut modified)?;
+        let ls = modified.get_mut(&fname).unwrap();
+        replace_once(ls, &format!("L_{}: c->x[8] =", lab), &pad_repeat_hook(lab, base, end))?;
     }
     // 3f. Frame counters (fps_ticks.txt)
     let mut nticks = 0usize;
@@ -2078,6 +2096,19 @@ mod tests {
         )
         .unwrap();
         assert!(lines[2].starts_with("recomps_cutscene_fps_set(c);\nL_71007b4788: ("));
+    }
+
+    #[test]
+    fn pad_repeat_skips_count_and_test_when_no_frame_is_due() {
+        let count = "c->x[8] = (uint32_t)((uint32_t)c->x[8] + 1ULL);";
+        for (_, lab, base, end) in PAD_REPEAT_SITES {
+            let mut lines = vec![format!("L_{lab}: {count}")];
+            replace_once(&mut lines, &format!("L_{lab}: c->x[8] ="), &pad_repeat_hook(lab, base, end)).unwrap();
+            assert_eq!(
+                lines[0],
+                format!("if (!recomps_fps_ci(c, 0x{lab}ULL, c->x[{base}] + 492ULL, (uint32_t)c->x[8], 1, 1)) goto L_{end};\nL_{lab}: {count}")
+            );
+        }
     }
 
     #[test]
