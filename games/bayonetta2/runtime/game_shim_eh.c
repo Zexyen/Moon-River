@@ -13,6 +13,7 @@
 #include "mash_assist.h"
 #include "dpad_weapons.h"
 #include "lock_dodge.h"
+#include "stick_flip.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1196,6 +1197,14 @@ static void lock_dodge_tick(uint64_t pad) {
     for (uint64_t i = 0; i < 4; i++) if (rd32(pad + i * 4ULL) != w[i]) wr32(pad + i * 4ULL, w[i]);
 }
 
+/* [moonriver] Back then forward on the keyboard (issue #192: Tetsuzanko, Heel Stomp). f_71000579d0 takes a push as new only if
+ * the stick was at rest a frame earlier (player + 0x4e7c: it was pushed), and only a new push the other way opens the
+ * back-forward window (+ 0x4e6c). Keys can go from S to W within one frame without that rest, so the push is made new here. */
+static void stick_flip_tick(uint64_t pad) {
+    uint64_t pm = rd64(0x71018668f8ULL), pl = pm ? rd64(pm + 48ULL) : 0;
+    if (pl && stick_flipped(rd32(pad + 4ULL), rd32(pad + 8ULL)) && rebind_gameplay_focus()) wr32(pl + 0x4e7cULL, 0);
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
     mouse_spin_tick();
@@ -1206,6 +1215,7 @@ void recomps_rebind_pad(Ctx *c) {
     mash_tick(pad);
     dpad_tick(c, pad);
     lock_dodge_tick(pad);
+    stick_flip_tick(pad);
 }
 
 /* Called at the end of f_7100d900c8 and f_7100d900dc: when custom rebinding is active, gameplay
