@@ -13,6 +13,7 @@
 void prompts_menu_swap_tick(void);                      /* prompts.c */
 void pcmenu_note(const char *t);                        /* pcmenu.c */
 extern __declspec(dllimport) volatile int game_dpad_weapons, game_dpad_pair[4], game_dpad_event;     /* game_shim_eh.c (issue #162) */
+extern __declspec(dllimport) volatile int game_lock_dodge;                                            /* ... (issue #189) */
 /* D-pad weapon sets (issue #162): what the game library did last goes on screen, a pair it stored into controllers.ini, and
  * the library follows the settings */
 static void dpad_weapons_sync(void) {
@@ -49,6 +50,7 @@ static void dpad_weapons_sync(void) {
 }
 void b2_pad_poll(void) {
     dpad_weapons_sync();
+    game_lock_dodge = nnpad_game_switch(GAME_PAD_SWITCH_LOCK_DODGE);
     prompts_menu_swap_tick();
 }
 
