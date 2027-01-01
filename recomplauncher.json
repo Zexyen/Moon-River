@@ -596,6 +596,15 @@
       "defaults": { "general/dpad_weapon_sets": "off" }
     },
     {
+      "id": "lock_on_dodge", "label": "Lock-On + Jump dodges", "group": "Controls", "in": "controllers",
+      "help": "Jump is Dodge while you hold Lock-On, as in Bayonetta 1. Let go of Lock-On to jump.",
+      "choices": [
+        { "label": "Off", "set": { "general/lock_on_dodge": "off" } },
+        { "label": "On", "set": { "general/lock_on_dodge": "on" } }
+      ],
+      "defaults": { "general/lock_on_dodge": "off" }
+    },
+    {
       "id": "language", "label": "Language", "group": "General",
       "help": "The game's language. Auto follows your system display language.",
       "choices": [

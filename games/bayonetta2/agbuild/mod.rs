@@ -61,6 +61,7 @@ pub const EXPORTS: &[&str] = &[
     "game_dpad_weapons",
     "game_dpad_pair",
     "game_dpad_event",
+    "game_lock_dodge",
     "game_ach_event",
     "game_in_play",
 ];

@@ -12,6 +12,7 @@
 #include "rebind.h"
 #include "mash_assist.h"
 #include "dpad_weapons.h"
+#include "lock_dodge.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -1181,6 +1182,20 @@ static void dpad_tick(Ctx *c, uint64_t pad) {
     dpad_tell(DPAD_LOADED, dir, other, (uint32_t)pair);
 }
 
+/* [moonriver] Jump dodges while locked on (issue #189, lock_dodge.h; [general] lock_on_dodge of controllers.ini, off by
+ * default). f_7100025c68 keeps the masks of her control type on the player: + 10484 Lock-On, + 10488 Dodge, + 10492 Jump.
+ * A mash prompt can ask for Jump's button, so it's left alone there. */
+__declspec(dllexport) volatile int game_lock_dodge;
+static void lock_dodge_tick(uint64_t pad) {
+    static int on;
+    uint64_t pm = rd64(0x71018668f8ULL), pl = pm ? rd64(pm + 48ULL) : 0;
+    if (!pl) { on = 0; return; }
+    int live = game_lock_dodge && !g_mash_live && rebind_gameplay_focus() && rd32(pl + 10592ULL) <= 1u && (int32_t)rd32(pl + 1524ULL) > 0;
+    uint32_t w[4] = {rd32(pad), rd32(pad + 4ULL), rd32(pad + 8ULL), rd32(pad + 12ULL)};
+    lock_dodge_step(&on, live, rd32(pl + 10484ULL), rd32(pl + 10492ULL), rd32(pl + 10488ULL), w);
+    for (uint64_t i = 0; i < 4; i++) if (rd32(pad + i * 4ULL) != w[i]) wr32(pad + i * 4ULL, w[i]);
+}
+
 /* Called once per frame right after f_7100969c90 updates the game's pad buffers. */
 void recomps_rebind_pad(Ctx *c) {
     mouse_spin_tick();
@@ -1190,6 +1205,7 @@ void recomps_rebind_pad(Ctx *c) {
     if (!pad) return;
     mash_tick(pad);
     dpad_tick(c, pad);
+    lock_dodge_tick(pad);
 }
 
 /* Called at the end of f_7100d900c8 and f_7100d900dc: when custom rebinding is active, gameplay

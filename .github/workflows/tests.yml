@@ -39,6 +39,7 @@ jobs:
           t() { local name=$1; shift; clang -O2 -Wall -I $G -I affogato/runtime "tests/${name}_test.c" "$@" -lm -o "$RUNNER_TEMP/$name" && "$RUNNER_TEMP/$name"; }
           t rebind -Wextra -Werror
           t dpad_weapons -Wextra -Werror
+          t lock_dodge -Wextra -Werror
           t cpk_store -Wextra -Werror
           t prompts -DPROMPTS_NO_WIN -D_stricmp=strcasecmp $G/prompts.c affogato/runtime/tex_decode.c affogato/runtime/tex_pack.c
           t achievements -DRC_DISABLE_LUA '-D__declspec(x)=' -DAG_VERSION='"v0.1.0"' -I $L/include -I $L/third_party/cjson \

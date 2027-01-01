@@ -34,7 +34,9 @@
       "On: the textures you imported from your Wii U dump with the launcher take the place of the Switch's. Applies at the next start.")
 #define GAME_PAD_SWITCHES(X) \
     X(DPAD_WEAPONS, "dpad_weapon_sets", "D-pad weapon sets", "Hold a D-pad direction to store your weapons, tap to load them", \
-      "Hold a D-pad direction to store the weapons you are using on it. Tap it to load them into your other weapon set, then swap as usual; loading ends the attack you are in. The D-pad's items and taunts are off meanwhile.")
+      "Hold a D-pad direction to store the weapons you are using on it. Tap it to load them into your other weapon set, then swap as usual; loading ends the attack you are in. The D-pad's items and taunts are off meanwhile.") \
+    X(LOCK_DODGE, "lock_on_dodge", "Lock-On + Jump dodges", "Jump is Dodge while you hold Lock-On", \
+      "Jump is Dodge while you hold Lock-On, as in Bayonetta 1. Let go of Lock-On to jump.")
 
 #define GAME_NATIVE_H_DOCKED 720
 #define GAME_NATIVE_H_HANDHELD 720
